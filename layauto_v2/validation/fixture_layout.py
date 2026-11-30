@@ -28,7 +28,7 @@ def _sha(value: Value) -> str:
 
 def _match(actual: object, expected: object, location: str, field: str) -> None:
     if actual != expected:
-        raise CheckProblem('fail', location, f'{field}: expected {expected}, observed {actual}', coverage='complete')
+        raise CheckProblem('fail', location, f'{field}: expected {expected}, observed {actual}')
 
 
 def read_sample(source: SourceFile) -> FrozenMap:
@@ -89,7 +89,7 @@ def layout_witnesses(state: FrozenMap, sample: FrozenMap, uri: str) -> dict[str,
     if actual != expected:
         raise CheckProblem('fail', uri + '#/state/geometry/records',
                            f'layer and bounds multiplicities: missing {list((expected-actual).elements())}, '
-                           f'unexpected {list((actual-expected).elements())}', coverage='complete')
+                           f'unexpected {list((actual-expected).elements())}')
 
     regions = {key: mapping(row) for key, row in mapping(geometry['regions']).items()}
     fragments = _rows(state['occupancy'])

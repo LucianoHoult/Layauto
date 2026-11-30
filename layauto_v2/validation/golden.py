@@ -20,6 +20,7 @@ def fixture_oracle(ctx: ValidationInputs, sources: Mapping[str, SourceFile]) -> 
     results: dict[str, object] = {}
     problems: list[CheckProblem] = []
     evidence: list[str] = []
+    coverage_rows: set[Coverage] = set()
     state: FrozenMap | None = None
     for kind, path in (('gds', 'expected/output.gds'), ('cdl', 'expected/output.cdl'),
                        ('json', 'expected/layout.json'), ('json', 'oracle.json')):
@@ -30,7 +31,7 @@ def fixture_oracle(ctx: ValidationInputs, sources: Mapping[str, SourceFile]) -> 
             actual = sources.get(kind)
             if actual is None:
                 obj = next(obj for obj in ctx.manifest.objects if obj.type == kind)
-                raise CheckProblem('error', obj.uri, f'{kind} bytes unavailable for fixture comparison')
+                raise CheckProblem('error', obj.uri, f'{kind} bytes unavailable for fixture comparison', coverage='none')
             evidence.append(f'{actual.uri}@sha256:{actual.sha256}')
             location = actual.uri
             observed: dict[str, object]
@@ -45,27 +46,31 @@ def fixture_oracle(ctx: ValidationInputs, sources: Mapping[str, SourceFile]) -> 
                     state = mapping(freeze_map(read_layout(actual))['state'])
                 observed = (layout_witnesses(state, sample, actual.uri) if path == 'expected/layout.json'
                             else oracle_relations(state, sample, actual.uri))
-            results[path] = {'status': 'pass', 'observed': observed}
+            results[path] = {'status': 'pass', 'coverage': 'complete', 'observed': observed}
+            coverage_rows.add('complete')
             continue
         except OSError as exc:
-            problem = CheckProblem('error', path, str(exc))
+            problem = CheckProblem('error', path, str(exc), coverage='none')
         except CheckProblem as exc:
             problem = exc
         except InputError as exc:
             ref = exc.issue.source
             problem = CheckProblem('error', f'{ref.uri} at byte {ref.byte_offset}, line {ref.line}',
-                                   exc.issue.code + ': ' + exc.issue.message)
+                                   exc.issue.code + ': ' + exc.issue.message, coverage='none')
         except (KeyError, TypeError, ValueError) as exc:
             problem = CheckProblem('fail', location, f'{path} comparison found a missing or invalid output field: {exc}')
         problems.append(problem)
-        results[path] = {'status': problem.status, 'location': problem.location, 'reason': problem.reason,
+        # An unreadable operand prevented the comparison; a mismatch can
+        # retain complete coverage when the reader compared the whole set.
+        part_coverage: Coverage = 'none' if problem.status == 'error' else problem.coverage
+        coverage_rows.add(part_coverage)
+        results[path] = {'status': problem.status, 'coverage': part_coverage,
+                         'location': problem.location, 'reason': problem.reason,
                          'evidence_refs': problem.evidence_refs, 'details': problem.details}
     details: dict[str, object] = {'comparisons': results, 'source_refs': list(dict.fromkeys(evidence))}
     if problems:
         failure = next((p for p in problems if p.status == 'fail'), problems[0])
-        coverage: Coverage = 'complete'
-        if any(p.status == 'error' or p.coverage != 'complete' for p in problems):
-            coverage = 'none' if all(p.status == 'error' for p in problems) and len(problems) == len(results) else 'degraded'
+        coverage: Coverage = next(iter(coverage_rows)) if len(coverage_rows) == 1 else 'degraded'
         raise CheckProblem(failure.status, failure.location, failure.reason,
                            evidence_refs=tuple(dict.fromkeys(evidence)), details=details, coverage=coverage)
     return details

@@ -38,7 +38,11 @@ def test_independent_fixtures_preserve_local_failure_and_partial_coverage(publis
     assert (result.aggregate_disposition, row.execution_status, row.coverage) == ('reject', 'fail', 'degraded')
     comparisons = row.details['comparisons']
     assert comparisons['expected/layout.json']['status'] == 'error'
-    assert comparisons['expected/output.cdl']['status'] == 'fail'
+    assert (comparisons['expected/output.cdl']['status'], comparisons['expected/output.cdl']['coverage']) == (
+        'fail', 'degraded')
+    assert row.coverage == 'degraded'
+    assert comparisons['expected/layout.json']['coverage'] == 'none'
+    assert comparisons['expected/output.gds']['coverage'] == 'complete'
     assert 'NFIN' in comparisons['expected/output.cdl']['reason']
     assert comparisons['expected/output.gds']['status'] == 'pass'
     assert comparisons['oracle.json']['observed']['fin_counts'] == {'MN0': 5, 'MP0': 7}
