@@ -4,6 +4,8 @@
 
 **阶段为待补修。** PM 在 [PM-01](#pm01) 记录了间距测量漏项仍能关闭成功的反例。 在 `codex/w027-no-change-closure` 承接 M1 的 Stage 4 和 Stage 5 无修改路径。用户交给程序正常样本后，应能读到本次运行为什么无需改图、实际在哪一版上查过哪十条规则，以及最终的 Stage 5 记录。若目标不符或规则违规，应能定位到对应器件、图形和输入。
 
+执行方已提交[PM-01 补修、复现命令和独立复核](#pm01-delivery)，待 PM 重新验收。
+
 Stage 4 消费已封存的当前电路、独立目标、全部归一化差异及所需版图提取事实，绑定判定所使用的版本。证实目标已满足才返回 `NoChangePlanningResult`。Stage 5 在同一版本正式调用 [W026 的整包检查](W026-connector-enclosure.md#pm2-integration)。十条必需规则均通过、该运行的 ECO 链为空，且关闭时仓库 head 仍匹配受检 head，才冻结 `no_change`。Stage 6 随后从关闭记录读出受检版本，在后续任务实现导出、回读和 terminal。当前范围为进程内仓库、synthetic 单 cell、whole-intent。[架构 §2.5–2.7、§7.1](../architecture.md#stage5-rule-invocation) · [W003 记录合同](W003/contracts.md)
 
 ### 从实际文件验证的样本
@@ -76,3 +78,37 @@ PYTHONPATH=.:tests/contracts python -B docs/tasks/W027/pm01_spacing_evidence.py 
 3. 运行新增与受影响的定向检查和涉及模块的 typing。请独立 reviewer 用不同的对象对复核，随后将修正、命令、证据和受测 SHA 推回原分支。阶段双解释器全量由 PM 在实际合并版执行。
 
 PM 在交付版复跑了未注入的 C14 原示例、两种测量故障和 W027 规则审计及旧编码的 3 项单测。另试验在 C16 中缩短一条 FIN 使其只穿过部分沟道，该输入在 Stage 2 以 `PartialFinCrossing` 停止，没有产生 Stage 4/5 结果。PM 已核对产品、正式测试、打包配置及原示例和受检提交 `86cafe8` 一致，八例输出文件的 SHA-256 与交接记录一致。
+
+<a id="pm01-delivery"></a>
+
+## PM-01 补修交付
+
+在 PM 起点 `0bbf8a3f10bb423f23b4d10db415be222bc0383d` 复现了两次错误的 `no_change`。产品修正为 `d64d7906963ff0ebeecccb28e553a2ed34bd7b5d`，含回归测试的受检提交为 `d5092cfa757ac76f6a0dfad7185876573024350b`。
+
+Stage 5 冻结规则审计时，从 T07 绑定的 M1 原图 ID、T06 绑定的 CUT 后有效区域 ID 建立应检对象集合。每条既有测量的两个端点须匹配集合中的原始见证，再按无序对象对计数。同一区域的多个矩形片共用一个区域 ID。第二次见到同一对即记录重复；不同有效对数少于应有数时才枚举缺失项。零个或一个对象对应合法空集。整个核对直接使用 W026 已算出的距离、见证和来源。[规则审计](../../layauto_v2/constraints/audit.py) · [单元边界](../../tests/unit/test_w027_rule_audit.py)
+
+| 仓库读回样本 | T07 测量项 / 不同对象对 | Stage 5 记录 |
+| --- | ---: | --- |
+| 正常样本 | 6 / 6 | 最近距离 5 nm，门槛 5 nm，十条通过，`no_change` |
+| 完整 C14 | 6 / 6 | 最近距离 4 nm，门槛 5 nm，保留 T07 `RuleViolation`，`sealed_no_publication` |
+| C14 去掉违规线端对 | 5 / 5 | `MissingSpacingPair`，`sealed_no_publication` |
+| C14 用已有合格对顶替违规线端对 | 6 / 5 | `DuplicateSpacingPair` 和 `MissingSpacingPair`，`sealed_no_publication` |
+
+在两种故障中，求值器按收到的测量报告 T07 通过。冻结的审计同时保留这行原始报告和阻止成功的覆盖诊断。回归从仓库核对了缺失线端对的两个对象 ID 和 GDS 字节偏移 2480、2544；替代用例还核对了重复对的 ID 和偏移 2352、2416。诊断带有工艺声明位置和输入文件哈希。其余九条规则均通过，关闭时仍指向受检快照，ECO 链为空，同键重试读回同一份关闭记录。[六条 C14 探针输出及补版正常样本的关闭记录摘要](W027/pm01-results.jsonl) · [正常样本、完整 C14 和故障注入合同](../../tests/contracts/test_w027_spacing_coverage.py)
+
+独立 reviewer 换用 T06。在同一条 LI 经两处 CUT 产生的三个区域中，省略中右区域间的 1 nm 违规对，再用反向的左中 2 nm 合格对顶替。两次均从仓库读到失败，区域 ID、原 LI 与两处 CUT 的位置均可追溯，另九项通过。[独立复核、复现命令及实际引用](W027/pm01-code-review.md)
+
+从仓库根目录使用已装开发依赖的 Python 执行以下定向检查。PM 的三条 C14 探针命令见[原反例](#pm01)。
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W027/example.py normal
+python -B -m pytest -q tests/unit/test_w024_spacing.py tests/unit/test_w025_spacing.py tests/unit/test_w027_rule_audit.py tests/unit/test_w027_wire_compatibility.py
+python -B -m pytest -q tests/contracts/test_w027_spacing_coverage.py
+python -B -m pytest -q tests/contracts/test_w027_cases.py -k 'equal_normalized_semantics or rule_violations or rule_gaps'
+python -B -m pytest -q tests/contracts/test_w027_boundaries.py::test_formal_report_must_belong_to_this_run_and_cover_every_obligation
+python -m mypy
+```
+
+本次在 Linux、CPython 3.12.14 上实跑。相对 PM 起点，产品仅修改规则审计。测距算子、C14 输入、Stage 4、记录编码、仓库原子关闭和安装配置沿用原受检版本；有关记录的身份与重放另由此次 Stage 5 合同直接核验。先前的发布与安装证据见[原交接](W027/handoff.md)。如果合并改变绑定对象、测距算子、规则声明或关闭入口，应在合并版重跑上述故障对照。Python 3.10 和 3.12 的双全量由 PM 在 W027 实际合并版执行。
+
+本次实跑的 31 个不同测试全部通过，包括 21 项间距、审计与旧编码单测，3 项新增文件到仓库合同，6 项既有正常、违规与规则缺失或出错合同，以及 1 项正式报告绑定合同。严格 mypy 的 109 个源文件全部通过。pytest 输出一项来自环境中 anyio 插件的弃用提示。
