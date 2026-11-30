@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为可执行。** 在 `codex/w027-no-change-closure` 承接 M1 的 Stage 4 和 Stage 5 无修改路径。用户交给程序正常样本后，应能读到本次运行为什么无需改图、实际在哪一版上查过哪十条规则，以及最终的 Stage 5 记录。若目标不符或规则违规，应能定位到对应器件、图形和输入。
+**阶段为待补修。** PM 在 [PM-01](#pm01) 记录了间距测量漏项仍能关闭成功的反例。 在 `codex/w027-no-change-closure` 承接 M1 的 Stage 4 和 Stage 5 无修改路径。用户交给程序正常样本后，应能读到本次运行为什么无需改图、实际在哪一版上查过哪十条规则，以及最终的 Stage 5 记录。若目标不符或规则违规，应能定位到对应器件、图形和输入。
 
 Stage 4 消费已封存的当前电路、独立目标、全部归一化差异及所需版图提取事实，绑定判定所使用的版本。证实目标已满足才返回 `NoChangePlanningResult`。Stage 5 在同一版本正式调用 [W026 的整包检查](W026-connector-enclosure.md#pm2-integration)。十条必需规则均通过、该运行的 ECO 链为空，且关闭时仓库 head 仍匹配受检 head，才冻结 `no_change`。Stage 6 随后从关闭记录读出受检版本，在后续任务实现导出、回读和 terminal。当前范围为进程内仓库、synthetic 单 cell、whole-intent。[架构 §2.5–2.7、§7.1](../architecture.md#stage5-rule-invocation) · [W003 记录合同](W003/contracts.md)
 
@@ -44,3 +44,35 @@ PM 在 W026 合并版 `176326e` 以 Python 3.12.14 实跑 C16。该输入能发�
 | A2、A3 | [正常和失败样例](W027/example.py) · [按原始 CDL 和 GDS 独立核值的合同](../../tests/contracts/test_w027_cases.py) · [规划边界](../../tests/contracts/test_w027_planning.py) |
 | A4 | [版本、竞争、存储、冻结与重放合同](../../tests/contracts/test_w027_boundaries.py) · [旧记录内容地址](../../tests/unit/test_w027_wire_compatibility.py) |
 | A5 | [复现命令、检查范围及耗时](W027/handoff.md) · [仓库读回证据](W027/sample-results.jsonl) · [独立代码复核与问题复验](W027/code-review.md) |
+
+<a id="pm01"></a>
+
+## PM-01　间距报告缺一对图形时，Stage 5 仍能记录无修改
+
+**PM 判定为 P2，阻止本次合并。** 核验版本为 `f1324ea4fc4c86ce9e829d80ce34fdd2d21de957`。当前 C14 的测距实现会计算全部六对。问题出在测量结果不完整时，Stage 5 仍会据此冻结成功记录，重试也会返回这份记录。T07 的工艺声明明确要求检查所有 M1 矩形对。[工艺原文](../../tests/fixtures/w003_m1/tech/rules.json#L118) · [PM 复现脚本](W027/pm01_spacing_evidence.py)
+
+三次运行使用同一 C14 样本的临时副本。GDS 偏移 2480、2544 对应的线端相距 4 nm，门槛为 5 nm。两项故障注入均保留四个原始 M1 对象和其余九条规则的求值，只改变测距函数返回的一个结果。规则状态由原实现计算，最终状态从仓库的关闭引用读回。
+
+| 测距返回 | 报告中总对数 / 不同对数 | T07 | 仓库读回 |
+| --- | --- | --- | --- |
+| 完整对照 | 6 / 6 | 4 nm 违规 | `sealed_no_publication` |
+| 去掉这对线端 | 5 / 5 | 通过 | `no_change`，规则审计无错误 |
+| 用已有的合格对替换这对线端 | 6 / 5 | 通过 | `no_change`，规则审计无错误 |
+
+两项注入均已走到 `stage5_closed`，head 仍是受检版本，同键重试返回原回执。交付中的八份样例按其原有条件采信。独立复核已修正的“通过状态与保留下来的违规证据冲突”另有既有回归。本次审查的是同一份报告内已声明对象和实际测量覆盖之间的矛盾。
+
+在仓库根目录用已装开发依赖的 Python 3.12.14 复现。
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W027/pm01_spacing_evidence.py control
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W027/pm01_spacing_evidence.py omit
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W027/pm01_spacing_evidence.py duplicate
+```
+
+**给原执行 session 的补修指令**
+
+1. 在 W027 原分支复现上述对照。对共用间距检查，依据报告中已经绑定的对象身份，核对每个不同的无序对象对恰有一项测量。M1 使用原图对象，LI 使用 CUT 后的有效区域；同一 LI 原图的不同区域仍可形成一对。复用原测量与 GDS 来源，控制检查开销。
+2. 若覆盖不完整，Stage 5 应记录 `sealed_no_publication`，指出规则和缺失或重复的对象对，保留另外九条可读结果、受检快照和重放行为。保留完整 C14 的 4/5 nm 违规、正常样本的成功结果，以及合法空对集合的语义。
+3. 运行新增与受影响的定向检查和涉及模块的 typing。请独立 reviewer 用不同的对象对复核，随后将修正、命令、证据和受测 SHA 推回原分支。阶段双解释器全量由 PM 在实际合并版执行。
+
+PM 在交付版复跑了未注入的 C14 原示例、两种测量故障和 W027 规则审计及旧编码的 3 项单测。另试验在 C16 中缩短一条 FIN 使其只穿过部分沟道，该输入在 Stage 2 以 `PartialFinCrossing` 停止，没有产生 Stage 4/5 结果。PM 已核对产品、正式测试、打包配置及原示例和受检提交 `86cafe8` 一致，八例输出文件的 SHA-256 与交接记录一致。

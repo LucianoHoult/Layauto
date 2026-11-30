@@ -4,7 +4,7 @@
 
 ## 当前节点
 
-**当前派发 [W027 无修改判定与 Stage 5 关闭](tasks/W027-no-change-closure.md)。** 分支 `codex/w027-no-change-closure`。Stage 4 核对全部目标与版图提取值，Stage 5 在同一版图上调用十条规则并冻结本次结果。阶段集成时做双解释器全量。
+**[W027 待补修 PM-01](tasks/W027-no-change-closure.md#pm01)。** 分支 `codex/w027-no-change-closure`。C14 完整求值能发现 4 nm 间距。测距若漏回这一对，Stage 5 仍会记录无修改。原执行 session 补齐覆盖核验后交 PM 重新验收，阶段双解释器全量在实际合并版进行。
 
 **[W026 已验收](tasks/W026-connector-enclosure.md#pm2-integration)，十条规则已合入 main。** T08 现在根据物理图判断两个已声明接到 Y 的漏极是否连通。单独的同名孤岛继续由 T10 披露。
 
