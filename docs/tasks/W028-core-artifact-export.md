@@ -17,3 +17,12 @@
 ## 执行指令
 
 > 在 `codex/w028-core-artifact-export` 按 A1–A5 实施。先用正常关闭和失败关闭讲清楚“能导出哪一版、会写哪些文件、何时可见”，独立复核后写产品代码。以正常发布、复用原版、C14 失败和中途写入失败证明行为，提供能实际打开的三份产物与清单。推送原分支，附完整提交 SHA、复现命令和独立复核，交 PM 验收。
+
+## 执行交付
+
+已在任务分支完成 A1–A5，提交 PM 验收。入口为 `layauto_v2.pipeline.export_core_artifacts`。正常版发布三份文件后可按清单读回。第二次运行能引用创建者的快照，同时保留自己的关闭记录与输出目录。C14、仍开放的 attempt 和缺 RunRecord 的关闭均拒绝导出；写第二份文件或最后写清单时失败，均无完整清单可见。
+
+- [实施前的来源核对与方案](W028/plan.md) · [正常及 C14 实测记录](W028/source-readback.jsonl) · [独立方案复核](W028/plan-review.md)
+- [导出样例、三件实物、摘要和复现命令](W028/handoff.md) · [独立代码复核](W028/code-review.md)
+
+本次交付覆盖 synthetic 单 cell、whole-intent、no_change 和本地文件系统。双解释器全量回归由 PM 在 Stage 6 集成版本执行。
