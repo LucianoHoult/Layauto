@@ -4,7 +4,7 @@
 
 ## 当前节点
 
-**当前派发 [W028 从受检快照导出三份核心产物及清单](tasks/W028-core-artifact-export.md)。** 执行分支为 `codex/w028-core-artifact-export`。
+**[W028 交付版通过 PM 合并前验收](tasks/W028-core-artifact-export.md#pm1)。** [PR #101](https://github.com/LucianoHoult/Layauto/pull/101) 待合入 main。[W029 实物回读与验证任务卡草案](tasks/W029-artifact-readback-validation.md) 已备妥，待 W028 集成后派发。
 
 **[W027 已验收](tasks/W027-no-change-closure.md#pm2-integration)。** Stage 4 判定与 Stage 5 无修改关闭已合入 main，PM-01 关闭，Python 3.10/3.12 各通过 2,142 项正式用例。
 

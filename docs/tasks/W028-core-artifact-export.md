@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为可执行。** W027 阶段集成已验收。 从 `codex/w028-core-artifact-export` 开发 M1 的首个 Stage 6 产品切片。给定 W027 成功关闭的运行，调用者能拿到三份真实文件，以及一份可以逐文件核对内容的不可变清单。后续的正式验证、报告和运行终态将消费这份清单。[架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.1–10.2](../architecture.md#101-stage-6-no-mutation-boundary) · [W003 产物及失败合同](W003/contracts.md) · [已验收的导出策略](../../tests/fixtures/w003_m1/export_policy.json)
+**交付版本已通过 PM 合并前验收，待 main 集成。** [PM1 实验与范围](#pm1)。本任务从 `codex/w028-core-artifact-export` 开发 M1 的首个 Stage 6 产品切片。给定 W027 成功关闭的运行，调用者能拿到三份真实文件，以及一份可以逐文件核对内容的不可变清单。后续的正式验证、报告和运行终态将消费这份清单。[架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.1–10.2](../architecture.md#101-stage-6-no-mutation-boundary) · [W003 产物及失败合同](W003/contracts.md) · [已验收的导出策略](../../tests/fixtures/w003_m1/export_policy.json)
 
 | 验收项 | 具体做法及可复核结果 |
 | --- | --- |
@@ -26,3 +26,22 @@
 - [导出样例、三件实物、摘要和复现命令](W028/handoff.md) · [独立代码复核](W028/code-review.md)
 
 本次交付覆盖 synthetic 单 cell、whole-intent、no_change 和本地文件系统。双解释器全量回归由 PM 在 Stage 6 集成版本执行。
+
+<a id="pm1"></a>
+
+## PM1　交付版验收
+
+**PM 同意接收并建议合并** `ccbb84fd2f4b7da637a04ef38f83152443650a69`。[PR #101](https://github.com/LucianoHoult/Layauto/pull/101) 的基线为 `25e44619602de6313904cb25cef6b41e7a341467`。该交付的产品、正式测试与打包配置和独立复核版本 `a6efd724ee56decfe80f03ab536136a2a7fa3c9a` 一致，IR-01 已关闭。
+
+- 实物与新运行均经核对。提交的 GDS、CDL、JSON 分别为 2,678、162、546,087 字节。PM 在 Python 3.12.14 的新临时站点经 W027 成功关闭再调用公开导出入口，按新清单逐件重算长度与 SHA-256。JSON 的 M1 (2,2) 矩形为 (32,48)–(45,58)，对应 130 DBU²。演示样本以 160 DBU 作为 LI 的横向格宽。标准 LI 格宽的独立读回和同一 LI 被 CUT 切开的两片沿用[原复核](W028/code-review.md)与[CUT 读回证据](W028/cut-readback.json)。
+- PM 用 W027 标准正常输入另做两份对照。两例只改实际输出策略并重绑，均通过 Stage 5。选 1/3 nm 时，独立解码两个 GDS REAL8 单位，均在已声明的半个 ULP 范围内，40 条原图的全部顶点坐标变为原整数的三倍，图层、datatype、顶点序列及重复次数一致。三份文件都能从清单解析并重新计算摘要。选 2/3 nm 时，公开入口返回 `OutputCoordinateNotRepresentable` 并定位到受检图形的 `rect`，携带 RunRecord 与快照引用。没有发布清单。这两次导出的仓库观测都与导出前相等。[逐顶点和清单复现脚本](W028/pm_output_ticks.py)
+- PM 重跑第二个文件短写的公开合同，一项通过。Python 3.10.22 的清单编解码检查共 11 项通过。执行侧 76 项定向、120 个文件 typing 和干净 wheel smoke 按上述 Git 身份采信。写清单 19 字节中断、异站点复用和失败关闭的证据见[独立复核](W028/code-review.md)。存储能力为本地 best-effort。Stage 6 的正式产物验证、报告、终态和双解释器全量仍按后续节点安排。
+
+从仓库根目录在已装开发依赖的解释器复现。
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W028/pm_output_ticks.py 1
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W028/pm_output_ticks.py 2
+python -B -m pytest -p no:cacheprovider -q tests/contracts/test_w028_export.py::test_interruption_during_second_write_leaves_no_manifest
+python -B -m pytest -p no:cacheprovider -q tests/unit/test_w028_manifest.py
+```
