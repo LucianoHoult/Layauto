@@ -5,7 +5,7 @@ import posixpath
 from collections.abc import Callable
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, TypeAlias, TypeVar, cast
+from typing import TYPE_CHECKING, TypeAlias, cast
 
 from layauto_v2.domain.artifacts import ArtifactManifest, ExportError
 from layauto_v2.domain.codec import FrozenMap, digest
@@ -14,7 +14,7 @@ from layauto_v2.domain.publication import (
     AcquisitionEvent, AuditBinding, AuditIssue, BaselineSnapshot, BaselineTarget, ContentRef, EvidenceAudit, InitializationEvent,
     InputCheckpoint, InputsReady, ParseAudit, PipelineResult, PublicationUnavailable,
     PlanningAudit, PreparedStage5, RuleAudit, RunAttempt, RunRequest, SealedContext, Stage2Request,
-    Stage5FreezeFailureClosure, Stage5RecordClosure, Stage5Request, Stage5RunRecord, StageFailure, StateHead, ToolRunResult, exception_causes,
+    Stage5FreezeFailureClosure, Stage5RecordClosure, Stage5Request, StageFailure, StateHead, ToolRunResult, exception_causes,
     safe_exception_message, safe_exception_type,
 )
 from layauto_v2.domain.results import ParseResult
@@ -25,6 +25,7 @@ from layauto_v2.tooling import FixtureCapture
 if TYPE_CHECKING:
     from layauto_v2.constraints.drc_context import ConstraintContext
     from layauto_v2.normalization.stage2 import Stage2Facts
+    from layauto_v2.validation.result import ValidationResult
 
 PrecontextResult: TypeAlias = InputsReady | PipelineResult | PublicationUnavailable
 
@@ -411,19 +412,6 @@ def run_stage5(repository: PublicationRepository, request: Stage5Request) -> Sta
         return repository.close_stage5(request, prepared)
 
 
-_ExportRecord = TypeVar('_ExportRecord')
-
-
-def _export_read(repository: PublicationRepository, ref: ContentRef, expected: type[_ExportRecord]) -> _ExportRecord:
-    try:
-        value = repository.read(ref)
-    except RepositoryConflict as exc:
-        raise ExportError('ExportReferenceFailure', ref.id, str(exc)) from exc
-    if not isinstance(value, expected):
-        raise ExportError('ExportReferenceFailure', ref.id, f'expected {expected.__name__}')
-    return value
-
-
 def export_core_artifacts(repository: PublicationRepository, run_id: str,
                           export_attempt_id: str) -> ArtifactManifest:
     """Publish the selected closed run's core files under the captured site directory.
@@ -433,59 +421,30 @@ def export_core_artifacts(repository: PublicationRepository, run_id: str,
     Each attempt uses exclusive final paths, including on retry after a partial
     write. A fresh export attempt ID selects a fresh set of paths.
     """
+    from layauto_v2.closed_run import open_closed_run, read_closed_ref
     from layauto_v2.domain.policy import LIFECYCLE
     from layauto_v2.export.core import export_snapshot
 
+    closed = open_closed_run(repository, run_id)
+    record = closed.record
     try:
-        attempt = repository.load_attempt(run_id)
-    except RepositoryConflict as exc:
-        raise ExportError('ExportReferenceFailure', run_id, str(exc)) from exc
-    if attempt.phase != 'stage5_closed' or attempt.closure_ref is None:
-        raise ExportError('RunNotClosed', run_id, f'expected stage5_closed, found {attempt.phase}')
-    try:
-        closure = repository.read(attempt.closure_ref)
-    except RepositoryConflict as exc:
-        raise ExportError('ExportReferenceFailure', attempt.closure_ref.id, str(exc)) from exc
-    if isinstance(closure, Stage5FreezeFailureClosure):
-        raise ExportError('MissingRunRecord', closure.freeze_failure_ref.id, 'Stage 5 could not freeze the RunRecord')
-    if not isinstance(closure, Stage5RecordClosure):
-        raise ExportError('RunNotExportable', attempt.closure_ref.id, 'expected a Stage 5 record closure')
-    record = _export_read(repository, closure.run_record_ref, Stage5RunRecord)
-    binding = record.binding
-    try:
-        if record.status != 'no_change' or record.ordered_commit_ids:
-            raise ExportError('RunNotExportable', closure.run_record_ref.id, record.status)
-        context = _export_read(repository, binding.context_ref, SealedContext)
-        head = _export_read(repository, binding.head_ref, StateHead)
-        if (attempt.context_ref != binding.context_ref or attempt.checkpoint_ref != context.checkpoint_ref
-                or binding.head_ref != context.head_ref or binding.target_ref != context.target_ref
-                or head.lineage_id != attempt.request.lineage_id or head.target_ref != binding.target_ref
-                or head.snapshot_ref != record.final_snapshot_ref or head.eco_commits != record.ordered_commit_ids):
-            raise ExportError('ExportBindingMismatch', binding.head_ref.id, 'inconsistent frozen closure and head')
-        snapshot = _export_read(repository, record.final_snapshot_ref, BaselineSnapshot)
-        checkpoint = _export_read(repository, context.checkpoint_ref, InputCheckpoint)
-        inputs = checkpoint.ready_value
-        if (inputs is None or digest(snapshot.binding) != context.binding_digest
-                or digest(inputs) != snapshot.binding['value_digest']):
-            raise ExportError('ExportBindingMismatch', context.checkpoint_ref.id, 'checkpoint differs from snapshot binding')
         if record.rule_ref is None:
-            raise ExportError('InvalidExportFact', closure.run_record_ref.id + '/rule_ref', 'missing rule audit')
-        audit = _export_read(repository, record.rule_ref, RuleAudit)
+            raise ExportError('InvalidExportFact', closed.record_ref.id + '/rule_ref', 'missing rule audit')
+        audit = read_closed_ref(repository, record.rule_ref, RuleAudit)
         lifecycle = [row for row in audit.checks if row.get('id') == LIFECYCLE]
-        if audit.binding != binding or len(lifecycle) != 1:
+        if audit.binding != record.binding or len(lifecycle) != 1:
             raise ExportError('InvalidExportFact', record.rule_ref.id + '/T09.lifecycle', 'missing bound lifecycle check')
 
-        # The reader resolved the site once at capture. Its first acquisition
-        # records that absolute path, even if the original request used a symlink.
-        tool = _export_read(repository, checkpoint.tool_ref, ToolRunResult)
-        if not tool.events or tool.events[0].operation != 'read' or tool.events[0].status != 'success':
-            raise ExportError('InvalidExportFact', checkpoint.tool_ref.id + '/events/0', 'missing captured site path')
-        site = Path(tool.events[0].path)
-        if not site.is_absolute():
-            raise ExportError('InvalidExportFact', checkpoint.tool_ref.id + '/events/0/path', 'expected an absolute site path')
-        return export_snapshot(site.parent, export_attempt_id, snapshot, record, attempt.closure_ref,
-                               closure.run_record_ref, inputs, lifecycle[0])
+        return export_snapshot(closed.site_parent, export_attempt_id, closed.snapshot, record,
+                               closed.closure_ref, closed.record_ref, closed.inputs, lifecycle[0])
     except ExportError as exc:
-        exc.run_record_ref = closure.run_record_ref
+        exc.run_record_ref = closed.record_ref
         exc.final_snapshot_ref = record.final_snapshot_ref
         raise
+
+
+def validate_core_artifacts(repository: PublicationRepository, run_id: str, manifest_uri: str) -> ValidationResult:
+    """Read one published W028 manifest and evaluate Stage 6 on its checking run."""
+    from layauto_v2.validation.self_consistency import validate_core_artifacts as validate
+
+    return validate(repository, run_id, manifest_uri)

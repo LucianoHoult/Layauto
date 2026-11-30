@@ -294,8 +294,37 @@ On a local filesystem with atomic hard links, the writer publishes the manifest
 after all three files can be opened. An existing final path or a write error
 raises a located `ExportError`. A partial attempt may leave complete objects in
 its own directory. Retry with a fresh export attempt ID. The local store offers
-best-effort durability. Validation and terminal disposition follow in later work.
+best-effort durability.
 See the [W028 sample, files and reproduction commands](docs/tasks/W028/handoff.md).
+
+## Validate the published GDS, CDL and JSON
+
+Pass the checking run ID and the manifest URI returned by W028. The reader uses
+the captured site directory, policy and final snapshot. The W003 fixture profile
+also reads the site's `oracle.json` and three files under `expected/`.
+
+```python
+from layauto_v2.pipeline import validate_core_artifacts
+from layauto_v2.validation import ValidationPrerequisiteError, ValidationResult
+
+try:
+    validation = validate_core_artifacts(repository, request.run_id, manifest.uri)
+except ValidationPrerequisiteError as exc:
+    print(exc.code, exc.location, exc.run_record_ref, exc.stage_failure_ref)
+else:
+    for check in validation.checks:
+        print(check.check_id, check.execution_status, check.localized_refs, check.reason)
+    print(validation.aggregate_disposition)
+    saved = validation.to_bytes()
+    restored = ValidationResult.from_bytes(saved)
+```
+
+An eligible manifest yields a record even if an object later disappears.
+The synthetic profile runs six local checks and records five deferred external
+checks. A normal result requires review. A required violation or execution error
+rejects the set and retains the original RunRecord and a Stage 6 failure.
+Report generation and terminal publication follow in later stages.
+[W029 task and evidence](docs/tasks/W029-artifact-readback-validation.md)
 
 ## Semantic normalization component
 

@@ -13,8 +13,11 @@ class ExportError(Exception):
     """Located refusal or publication failure; the existing run stays closed."""
 
     def __init__(self, code: str, location: str, message: str) -> None:
+        self.reason = message
         self.code = code
         self.location = location
+        self.closure_ref: ContentRef | None = None
+        self.stage_failure_ref: ContentRef | None = None
         self.run_record_ref: ContentRef | None = None
         self.final_snapshot_ref: ContentRef | None = None
         super().__init__(f'{code} at {location}: {message}')

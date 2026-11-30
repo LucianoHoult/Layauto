@@ -303,6 +303,14 @@ class PublicationRepository:
                           'value_digest': digest(checkpoint.ready_value),
                           'evidence': tuple(record_digest(e) for e in evidence)})
 
+    def read_capture_binding(self, checkpoint_ref: ContentRef) -> FrozenMap:
+        """Authenticate the captured bytes, tool, parse and evidence links of a ready checkpoint."""
+        with self._lock:
+            checkpoint = self._read(self._root, checkpoint_ref)
+            if not isinstance(checkpoint, InputCheckpoint) or checkpoint.outcome != 'inputs_ready':
+                raise RepositoryConflict('CheckpointConflict', f'{checkpoint_ref.id}: expected ready input')
+            return self._capture_binding(self._root, checkpoint)
+
     def stage2_binding(self, request: Stage2Request, ready: InputsReady, expected_sources: FrozenMap) -> FrozenMap:
         with self._lock:
             attempt, checkpoint = self._stage2_base(self._root, request)
