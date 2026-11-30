@@ -22,7 +22,7 @@
 | geometry_readback | W005 GDS reader 解 UNITS、top、全部五点 BOUNDARY 及层/datatype | 输出 tick 取冻结 export policy，用户单位取冻结 geometry.units。用 REAL8 有限精度绑定两者；用精确有理数还原实际点与 snapshot records 的原序 XY、stream key、多重集逐项比。正常 40 个，M1(9,0) 从 (0,48) 到 (45,58)，XY payload byte 2178。 |
 | cdl_semantics | W005 reader 解 .SUBCKT、globals、引脚顺序、设备、D/G/S/B、模型、全部参数 | snapshot.state.current 和 checking checkpoint 的模型/轴；按设备/参数定位原文和冻结字段，比较归一化精确值与单位。正常 MN0/MP0 各六个参数，NFIN 5/7。 |
 | json_components | 严格解码 layout.json 的对象、数组、精确值与链接 | 与 snapshot 的 13 个 state owner、binding、版本逐字段比较，包括来源、几何引用、每片占用；与 checking RunRecord/closure/head/context/rules、snapshot owner/checkpoint 和同版 T09 审计比。类型也须一致，定位 JSON Pointer。 |
-| fixture_oracle | 独立读 W003 正常样本的 expected/output.gds、expected/output.cdl、expected/layout.json、oracle.json，记录实际来源与 SHA | 对受检快照单独核对。GDS golden 用精确矩形的层、datatype、物理坐标及重数（fixture 顶点绕向可不同）；CDL 全语义；oracle/布局样张核几何、通道 FIN、端子和局部占用。expected/layout 仅含四个 OD 占用见证。W028 M1(2,2) 130 DBU² 另从导出物实算。单件实物坏仍可做冻结快照的 fixture 检查；fixture 缺失/损坏定位于此项。 |
+| fixture_oracle | 独立读 W003 正常样本的 expected/output.gds、expected/output.cdl、expected/layout.json、oracle.json，记录实际来源与 SHA | 直接将各件已核完整性的实际字节解读后与各自 golden 比较，逐件保留来源、结果和差异。GDS golden 用精确矩形的层、datatype、物理坐标及重数（fixture 顶点绕向可不同）；实际 CDL 与 golden CDL 的全语义；实际 JSON 状态与 oracle/布局样张核几何、通道 FIN、端子和局部占用。expected/layout 仅含四个 OD 占用见证。W028 M1(2,2) 130 DBU² 另从导出物实算。某件无法读取或 golden 缺失时仍做其他可执行的 fixture 分项，记录 degraded/error；有已知语义差异时保留 fail 与该字段的期望/实测。两个层次均通过才可称该件忠于快照且符合样本。 |
 | audit_readiness | 解引用本次 closure、RunRecord、checkpoint/tool/parse/evidence、planning、context/head/target 与 snapshot | 核所有权、引用关系、阶段证据可读取及其来源身份。 |
 | all_mandatory_toy_rules | checking RunRecord.rule_ref 指向的正式 W027 RuleAudit | 核 binding 与本次受检版相等，对冻结 tech.rules 的所有必需 ID 逐项核身份、唯一性和状态，保留十项定位。 |
 | 五项外部检查 | 本次 checkpoint 的 validation_policy.deferred、check_obligations | calibre_drc、calibre_lvs、production_downstream_open_syntax、virtuoso_dry_run、virtuoso_readback 逐项 deferred/none/warning/requires_review，runtime 与 return code 为 null。human_report、machine_report 归 ReportingResult。 |
@@ -31,6 +31,6 @@ W003 基线实际 SHA-256 依次为 validation_policy.json `eb72ecf8a5b5c2e9796d
 
 ## 验收路径
 
-1. 在同一 W027 成功关闭上经 W028 发布两份清单，在受控写入端仅改反例的 MN0 NFIN 5→6。两份均调用公开入口 validate_core_artifacts(repository, run_id, manifest_uri)。逐项留存证据，显示反例的实测摘要与其清单相等，CDL 仍定位到差异。
+1. 在同一 W027 成功关闭上经 W028 发布两份清单，在受控写入端仅改反例的 MN0 NFIN 5→6。两份均调用公开入口 validate_core_artifacts(repository, run_id, manifest_uri)。逐项留存证据，显示反例的实测摘要与其清单相等，CDL self-consistency 与 fixture CDL golden 均定位到 NFIN 差异。
 2. 测真实缺件、字节摘要错误、解析失败及三格式各自可解析的差异，测跨 run 复用同快照、错 RunRecord/清单、其他项继续与只读性。用 1/3 nm 输出和独立 reader 再核 40 条的物理坐标。
 3. 新增及受影响的 W027/W028 合同和公开入口测试、strict mypy、从受测提交建 wheel 并于干净环境调用公开入口。独立 reviewer 直接读取两份实物至少各验证一例，修复后定向复验。提交开发/复核证据和完整 SHA，原执行分支交 PM。双解释器全量在 Stage 6 集成节点执行。
