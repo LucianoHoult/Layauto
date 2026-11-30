@@ -1,0 +1,93 @@
+{
+  "manifest": "outputs/w028-cut/fff08cf9998c2ed570238470bc783904f9febea09e4dc44c96152a6ac0f75e9e/first/manifest.json",
+  "run": "w028-cut",
+  "snapshot": {
+    "digest": "fff08cf9998c2ed570238470bc783904f9febea09e4dc44c96152a6ac0f75e9e",
+    "kind": "snapshot",
+    "run_id": "w028-cut"
+  },
+  "objects": [
+    {
+      "type": "gds",
+      "bytes": 2806,
+      "sha256": "8df68b29f40fa2c4ce1a5c39850f4ff69f5364f450990ca64e4cb202f5b9c866"
+    },
+    {
+      "type": "cdl",
+      "bytes": 162,
+      "sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de"
+    },
+    {
+      "type": "json",
+      "bytes": 561148,
+      "sha256": "dd162411d6605ade2f81f31f6af07a67241d76d4c7144665ec0c7d2f3e71b15e"
+    }
+  ],
+  "cdl": [
+    ".SUBCKT INV_M1_SYNTH A Y VSS VDD",
+    "MN0 Y A VSS VSS TOY_N NFIN=5 NF=1 M=1 L=4n W=2n VT=toy",
+    "MP0 Y A VDD VDD TOY_P NFIN=7 NF=1 M=1 L=4n W=2n VT=toy",
+    ".ENDS INV_M1_SYNTH"
+  ],
+  "drawn_records": 42,
+  "m1_end": [
+    32,
+    48,
+    45,
+    58
+  ],
+  "m1_area_dbu2": 130,
+  "li_cell": [
+    4,
+    1
+  ],
+  "li_effective": [
+    {
+      "rect": [
+        130,
+        20,
+        139,
+        24
+      ],
+      "record_id": "4e35b7a8e28db9408fad2a19070c346b9b6f1727535eb435ac262c95dbf756b8",
+      "region_id": "7b3a08da192b2057212dcdd25fe9e67ed7d625fe07af8b8d48363c49060f00b4",
+      "piece_id": "ef7602104b33c1146768c035f78eb12151ed9bfea7418897adcbb4684a8db2f6",
+      "source": {
+        "byte_offset": 2672,
+        "column": null,
+        "field": null,
+        "line": null,
+        "record_index": 206,
+        "sha256": "7d25599e5deb32ff67c4f5b7ac3b9b84fa931b56131170494ff659fc25fadec3",
+        "uri": "source.gds"
+      },
+      "contributors": [
+        2736
+      ]
+    },
+    {
+      "rect": [
+        141,
+        20,
+        150,
+        24
+      ],
+      "record_id": "4e35b7a8e28db9408fad2a19070c346b9b6f1727535eb435ac262c95dbf756b8",
+      "region_id": "7d641c22a33128cd32ce22756c6e3f86da3b6a3b7ad3be75b8c049f28e38a264",
+      "piece_id": "2f6bd2a9fabe0a4ecc279b3981feffc6c5992f3d66c29ed6485f0a7aa8b7aaec",
+      "source": {
+        "byte_offset": 2672,
+        "column": null,
+        "field": null,
+        "line": null,
+        "record_index": 206,
+        "sha256": "7d25599e5deb32ff67c4f5b7ac3b9b84fa931b56131170494ff659fc25fadec3",
+        "uri": "source.gds"
+      },
+      "contributors": [
+        2736
+      ]
+    }
+  ],
+  "lifecycle": "pass"
+}
