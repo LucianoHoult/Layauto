@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import replace
+from itertools import combinations
 
 from layauto_v2.domain.codec import FrozenMap
 from layauto_v2.domain.geometry import source_value
-from layauto_v2.domain.policy import REQUIRED_M1_RULES
+from layauto_v2.domain.policy import LI_SPACING, M1_SPACING, REQUIRED_M1_RULES
 from layauto_v2.domain.publication import AuditBinding, AuditIssue, RuleAudit
 from layauto_v2.tech.rules import RuleRecord
 
@@ -59,6 +61,50 @@ def _issue(check: RuleCheck) -> AuditIssue | None:
                       f'{rule.id}: {check.status}', tuple(dict.fromkeys((rule.source, *violations))))
 
 
+def _spacing_pair_issues(check: RuleCheck) -> Iterator[AuditIssue]:
+    """Match nearest-piece witnesses to the bound drawn objects or effective regions."""
+    rule = check.rule
+    if rule.id not in (LI_SPACING, M1_SPACING):
+        return
+
+    members: dict[ShapeWitness, str] = {}
+    objects: dict[str, ShapeWitness] = {}
+    for pieces in check.operands:
+        for piece in pieces:
+            object_id = piece.region_id if rule.id == LI_SPACING else piece.record_id
+            if object_id is None:
+                yield AuditIssue('UnboundSpacingOperand', f'{rule.id}: {piece.record_id} has no effective region',
+                                 (rule.source, piece.source))
+                continue
+            members[piece] = object_id
+            objects.setdefault(object_id, piece)
+
+    def issue(code: str, detail: str, a: ShapeWitness, b: ShapeWitness) -> AuditIssue:
+        sources = (rule.source, a.source, b.source, *(cut.source for cut in (*a.cuts, *b.cuts)))
+        return AuditIssue(code, f'{rule.id}: {detail}', tuple(dict.fromkeys(sources)))
+
+    counts: Counter[tuple[str, str]] = Counter()
+    for pair in check.pairs:
+        a, b = pair.first, pair.second
+        left, right = members.get(a), members.get(b)
+        if left is None or right is None or left == right:
+            yield issue('UnexpectedSpacingPair',
+                        f'{a.region_id or a.record_id}, {b.region_id or b.record_id} are not a bound distinct pair', a, b)
+            continue
+        key = (left, right) if left < right else (right, left)
+        counts[key] += 1
+        if counts[key] == 2:
+            yield issue('DuplicateSpacingPair', f'repeated pair {key[0]}, {key[1]}', a, b)
+
+    # Every counted key is a distinct unordered pair of bound objects. Enumerate
+    # the expected keys only when the count proves some measurements are missing.
+    n = len(objects)
+    if len(counts) < n * (n - 1) // 2:
+        for left, right in combinations(sorted(objects), 2):
+            if (left, right) not in counts:
+                yield issue('MissingSpacingPair', f'missing pair {left}, {right}', objects[left], objects[right])
+
+
 def freeze_rule_audit(binding: AuditBinding, report: RuleReport) -> RuleAudit:
     counts = Counter(check.rule.id for check in report.checks)
     issues = []
@@ -68,6 +114,7 @@ def freeze_rule_audit(binding: AuditBinding, report: RuleReport) -> RuleAudit:
         issue = _issue(check)
         if issue is not None:
             issues.append(issue)
+        issues.extend(_spacing_pair_issues(check))
         rule = check.rule
         expected = declarations.get(rule.id, MissingRule(rule.id, catalog))
         if rule != expected:

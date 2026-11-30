@@ -44,7 +44,7 @@ def test_passing_status_cannot_hide_errors_violations_or_another_declaration():
     rows[5] = replace(rows[5], issue=RuleIssue('PredicateExecutionError', 'spacing evaluator failed', rows[5].rule.source))
     first = ShapeWitness('first', Rect(0, 0, 1, 1), source)
     second = ShapeWitness('second', Rect(5, 0, 6, 1), replace(source, byte_offset=2480))
-    rows[6] = replace(rows[6], pairs=(PairMeasurement(first, second, 4, 0, 1, 5, False),))
+    rows[6] = replace(rows[6], operands=((first,), (second,)), pairs=(PairMeasurement(first, second, 4, 0, 1, 5, False),))
     rows[7] = replace(rows[7], rule=replace(rows[7].rule, source=replace(rows[7].rule.source, field='/foreign')))
     audit = freeze_rule_audit(binding, replace(report, checks=tuple(rows)))
     assert [i.code for i in audit.issues] == [
