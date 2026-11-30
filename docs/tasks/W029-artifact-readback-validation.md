@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为可执行。** W028 已在 [main 合并版完成组合验证](W028-core-artifact-export.md#pm2-integration)。执行分支为 `codex/w029-artifact-readback-validation`。 目标是让调用者能回答“清单里的文件拿得到吗，实际文件忠于哪一版，哪些检查真正做过”。范围为当前 synthetic 单 cell 的成功无修改路径。正式报告和 terminal 在验证结果之后接入。[W028 文件与清单](W028-core-artifact-export.md) · [架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.5 验证模型](../architecture.md#105-validation-model)
+**阶段为执行中，待 [PM-01 局部补修](#pm01)。** W028 已在 [main 合并版完成组合验证](W028-core-artifact-export.md#pm2-integration)。执行分支为 `codex/w029-artifact-readback-validation`。 目标是让调用者能回答“清单里的文件拿得到吗，实际文件忠于哪一版，哪些检查真正做过”。范围为当前 synthetic 单 cell 的成功无修改路径。正式报告和 terminal 在验证结果之后接入。[W028 文件与清单](W028-core-artifact-export.md) · [架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.5 验证模型](../architecture.md#105-validation-model)
 
 | 验收项 | 可观察结果 |
 | --- | --- |
@@ -21,3 +21,28 @@
 ## 执行交付
 
 公开入口从磁盘清单核三件实物，并出具 11 项检查记录。正常样本为 requires_review。摘要正确的 CDL 反例在第 2 行第 23 列定位到 MN0.NFIN 的 5→6，汇总为 reject。开发和独立复核证据已备 PM 验收。[逐项依据](W029/plan.md) · [公开调用、样本与受测版本](W029/handoff.md) · [独立复核](W029/code-review.md)
+
+<a id="pm01"></a>
+
+## PM-01　独立样本对调源极分量后仍报通过
+
+PM 在交付提交 `75a44e7b0ae890bc5bb16cad2f8aa67a8a71378a` 上复核。该版产品、测试和打包配置与受测提交 `ec51b6e8b731efe804eb129839299d59f9b0e1b5` 一致。A2 的快照对照能准确定位本例。A3/A4 中独立的 fixture 端子对照有一项 P2 必须修正，修复后重新验收。
+
+| 同一成功关闭、同一快照 | 从实物读回的事实 | 公开验证结果 |
+| --- | --- | --- |
+| 正常 | MN0.S 的分量包含下方源区 ON.S，MP0.S 的分量包含上方源区 OP.S，各有 3 个节点 | 六项本地通过、五项延期，汇总 `requires_review` |
+| 只对调两个源极的分量引用 | 两个端子的网络仍分别写 VSS 和 VDD，但引用的物理分量与对应源区相反 | JSON 快照检查指出端子 2 的 `component_refs/0/sha256`；独立 `fixture_oracle` 仍报 `pass/complete`，汇总 `reject` |
+| 同时对调节点和分量引用 | 每个节点都属于其所引分量，但仍指向另一个器件的源区 | 同样只有 JSON 快照检查报错，独立端子对照仍报通过 |
+| 单独移走已发布的 GDS | marker、CDL 和 JSON 仍可读取 | GDS 和依赖它的 fixture 项报 `error`，其余四项本地检查通过，fixture 内其余三个对照也通过 |
+
+正常及两个对调案例的 JSON 长度一致，各自实物摘要均匹配各自清单。PM 从磁盘文件的分量成员、节点和区域坐标得到 ON.S 的外框 `[20,20,58,70]`，OP.S 的外框 `[20,110,58,180]`。独立样本为 MN0.S、MP0.S 分别指定这两个源区和 C_VSS、C_VDD。当前 `oracle_relations` 用正在受检的端子引用给分量命名，后面仅核对成员数。两个分量都有 3 个成员，交换后它仍把两条关系记录为匹配。错误输出在本例中被快照检查拦下；fixture 项对端子关系给出的通过结论有误。[手写样本](../../tests/fixtures/w003_m1/oracle.json) · [受检逻辑](../../layauto_v2/validation/fixture_layout.py) · [四组实测](W029/pm01-results.json)
+
+在仓库根目录用下列命令复跑。探针使用临时站点、W028 发布器和 W029 公开验证入口，比较前后仓库内容并检查结果记录可读。PM 另用既有实物探针重核交付的两份清单、六件文件及 CDL 的 5→6 差异。原 115 项定向测试、typing、构建及安装按相同受测源码采信。双解释器全量仍在 Stage 6 集成节点执行。[公开复现脚本](W029/pm_terminal_components.py) · [原交付证据](W029/handoff.md)
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W029/pm_terminal_components.py
+```
+
+### 补修交接
+
+> 在原 W029 分支处理 PM-01。先复跑上述两个对调例。从磁盘 layout 的节点、区域和分量成员出发，与手写样本的命名区域及端子关系独立核对，给出出错端子、预期和实读的依据。两个对调例均须让 `oracle.json` 分项和 `fixture_oracle` 报 `fail`，保留 JSON 快照检查、其他可执行结果及整包 `reject`。正常、缺件和原 CDL 反例按各自原预期返回。保持本地物理分量与外部 body 关联的现有语义。补定向回归，请独立 reviewer 用另一组等大小分量或另一种错接复验，记录实际命令、证据和受测提交，推回原分支交 PM。仅跑新增及受影响检查。
