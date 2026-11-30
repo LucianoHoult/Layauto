@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**交付版本已通过 PM 合并前验收，待 main 集成。** [PM1 实验与范围](#pm1)。本任务从 `codex/w028-core-artifact-export` 开发 M1 的首个 Stage 6 产品切片。给定 W027 成功关闭的运行，调用者能拿到三份真实文件，以及一份可以逐文件核对内容的不可变清单。后续的正式验证、报告和运行终态将消费这份清单。[架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.1–10.2](../architecture.md#101-stage-6-no-mutation-boundary) · [W003 产物及失败合同](W003/contracts.md) · [已验收的导出策略](../../tests/fixtures/w003_m1/export_policy.json)
+**W028 已验收并合入 main。** [合并前实测](#pm1)及[合并版组合验证](#pm2-integration)均已通过。本任务从 `codex/w028-core-artifact-export` 开发 M1 的首个 Stage 6 产品切片。给定 W027 成功关闭的运行，调用者能拿到三份真实文件，以及一份可以逐文件核对内容的不可变清单。后续的正式验证、报告和运行终态将消费这份清单。[架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.1–10.2](../architecture.md#101-stage-6-no-mutation-boundary) · [W003 产物及失败合同](W003/contracts.md) · [已验收的导出策略](../../tests/fixtures/w003_m1/export_policy.json)
 
 | 验收项 | 具体做法及可复核结果 |
 | --- | --- |
@@ -45,3 +45,27 @@ PYTHONPATH=.:tests/contracts python -B docs/tasks/W028/pm_output_ticks.py 2
 python -B -m pytest -p no:cacheprovider -q tests/contracts/test_w028_export.py::test_interruption_during_second_write_leaves_no_manifest
 python -B -m pytest -p no:cacheprovider -q tests/unit/test_w028_manifest.py
 ```
+
+<a id="pm2-integration"></a>
+
+## PM2　实际合并版验收
+
+[PR #101](https://github.com/LucianoHoult/Layauto/pull/101) 已按用户确认的交付版 `ccbb84fd2f4b7da637a04ef38f83152443650a69` 合入 main。合并提交为 `8d1b3b637f8104c7f420877ecce9f482c380156f`，与交付版的完整树相同。PM 在合并提交的独立 checkout 用 Python 3.12.14 运行以下组合检查。
+
+| 检查 | 结果 |
+| --- | --- |
+| W025 CUT 样本，从 W027 关闭到 W028 实际文件 | 三份文件的长度、实际 SHA-256 与清单一致。源 GDS 和导出 GDS 的 top、42 条本地原图的 layer、datatype、全部顶点和重数一致，两个 UNITS 字段符合 1 nm 输出的精确刻度合同。CDL 的引脚、器件端子、模型与全部显式参数读回一致。 |
+| JSON 占用与来源 | M1 (2,2) 末格为 130 DBU²。LI (4,1) 两片各为 36 DBU²，相隔 2 nm，分别可追至同一 LI 原图偏移 2672 和 CUT 偏移 2736。 |
+| C14 失败关闭 | 公开入口以 `RunNotExportable` 拒绝，未创建该运行的输出目录。 |
+| 第二份文件写入中断 | 公开入口保留 `ArtifactWriteFailure` 和受检引用，最终清单不可见，仓库观测一致。使用新导出尝试能发布完整清单。 |
+
+[本次读回记录及三个文件摘要](W028/pm-integration.json)。在仓库根目录可用以下命令复跑导出、清单检查和两个失败合同。新临时站点会产生自己的捕获和运行引用。
+
+```sh
+dest=$(mktemp -d)
+manifest=$(PYTHONPATH=.:tests/contracts python -B docs/tasks/W028/example.py "$dest" --split-li)
+python -B docs/tasks/W028/inspect_sample.py "$dest/input" "${manifest#"$dest/input/"}" --split-li
+python -B -m pytest -p no:cacheprovider -q tests/contracts/test_w028_export.py::test_c14_cannot_export_its_stable_snapshot tests/contracts/test_w028_export.py::test_interruption_during_second_write_leaves_no_manifest
+```
+
+**A1–A5 验收通过。** 两个失败合同在合并版均通过。执行侧 76 项定向、120 个源文件 typing、wheel 安装与独立复核继续按受测身份采信。当前范围为 synthetic 单 cell 无修改与本地文件系统 best-effort。[W029](W029-artifact-readback-validation.md) 接续正式的文件回读与验证结果。报告、运行终态及双解释器全量留至 Stage 6 相应节点。
