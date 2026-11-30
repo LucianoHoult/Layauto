@@ -28,7 +28,7 @@ sections relevant to the task.
 
 | Path | Purpose |
 |------|---------|
-| [`layauto_v2/`](layauto_v2/) | v2 input capture and audit, semantic normalization, Stage 2 baseline publication, whole-cell rule checks, and Stage 4/5 closure on a published layout. |
+| [`layauto_v2/`](layauto_v2/) | v2 input capture and audit, semantic normalization, Stage 2 baseline publication, whole-cell rule checks, Stage 4/5 closure, and core artifact export from a closed run. |
 | [`docs/architecture.md`](docs/architecture.md) | Active v2 architecture source: stage boundaries, fact sources, state ownership, planning, constraints, transactions, export, validation, and module boundaries. |
 
 ## Input reading component
@@ -271,6 +271,31 @@ The attempt retains its closure reference in `stage5_closed`. Replaying the
 original request in the same repository returns that closure. The
 [W027 example](docs/tasks/W027/example.py) reads the stage, input locations,
 measurements and rule outcomes for the normal and failing samples.
+
+## Export the closed layout
+
+After a successful whole-intent `no_change` closure, use the checking run ID
+and a new export attempt ID. The manifest keeps the final snapshot's original
+owner when a second run checks an existing layout.
+
+```python
+from layauto_v2.pipeline import export_core_artifacts
+
+manifest = export_core_artifacts(repository, request.run_id, "export-001")
+print(manifest.uri)
+for obj in manifest.objects:
+    print(obj.type, obj.uri, obj.size_bytes, obj.actual_byte_sha256)
+```
+
+Resolve the returned URIs against the captured site file's parent directory.
+A reader can load the saved receipt with
+`ArtifactManifest.from_bytes(path.read_bytes())` from `layauto_v2.domain.artifacts`.
+On a local filesystem with atomic hard links, the writer publishes the manifest
+after all three files can be opened. An existing final path or a write error
+raises a located `ExportError`. A partial attempt may leave complete objects in
+its own directory. Retry with a fresh export attempt ID. The local store offers
+best-effort durability. Validation and terminal disposition follow in later work.
+See the [W028 sample, files and reproduction commands](docs/tasks/W028/handoff.md).
 
 ## Semantic normalization component
 
