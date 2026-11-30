@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为待派发。** W027 阶段集成验收完成后派发。 从 `codex/w028-core-artifact-export` 开发 M1 的首个 Stage 6 产品切片。给定 W027 成功关闭的运行，调用者能拿到三份真实文件，以及一份可以逐文件核对内容的不可变清单。后续的正式验证、报告和运行终态将消费这份清单。[架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.1–10.2](../architecture.md#101-stage-6-no-mutation-boundary) · [W003 产物及失败合同](W003/contracts.md) · [已验收的导出策略](../../tests/fixtures/w003_m1/export_policy.json)
+**阶段为可执行。** W027 阶段集成已验收。 从 `codex/w028-core-artifact-export` 开发 M1 的首个 Stage 6 产品切片。给定 W027 成功关闭的运行，调用者能拿到三份真实文件，以及一份可以逐文件核对内容的不可变清单。后续的正式验证、报告和运行终态将消费这份清单。[架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.1–10.2](../architecture.md#101-stage-6-no-mutation-boundary) · [W003 产物及失败合同](W003/contracts.md) · [已验收的导出策略](../../tests/fixtures/w003_m1/export_policy.json)
 
 | 验收项 | 具体做法及可复核结果 |
 | --- | --- |

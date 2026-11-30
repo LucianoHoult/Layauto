@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为 main 已集成，双解释器阶段验收中。** [PM-01 补修已核验关闭](#pm2-integration)。 在 `codex/w027-no-change-closure` 承接 M1 的 Stage 4 和 Stage 5 无修改路径。用户交给程序正常样本后，应能读到本次运行为什么无需改图、实际在哪一版上查过哪十条规则，以及最终的 Stage 5 记录。若目标不符或规则违规，应能定位到对应器件、图形和输入。
+**W027 已验收并合入 main。** [PM-01 补修已核验关闭](#pm2-integration)。 在 `codex/w027-no-change-closure` 承接 M1 的 Stage 4 和 Stage 5 无修改路径。用户交给程序正常样本后，应能读到本次运行为什么无需改图、实际在哪一版上查过哪十条规则，以及最终的 Stage 5 记录。若目标不符或规则违规，应能定位到对应器件、图形和输入。
 
 执行方已提交[PM-01 补修、复现命令和独立复核](#pm01-delivery)，待 PM 重新验收。
 
@@ -119,4 +119,15 @@ python -m mypy
 
 **PM-01 已关闭。** PM 确认 GitHub 交付分支为 `ca082c9476bc5fd72dd4e5d93bf1a5b04517dce3`。合并前，用 Python 3.12.14 在此提交运行原 PM 的顶替反例：用一对合格结果替换唯一的违规线端对。T07 仍返回 6 条测量，其中只有 5 个不同的对象对。Stage 5 同时记录 `DuplicateSpacingPair` 与 `MissingSpacingPair`，关闭为 `sealed_no_publication`，其他九条通过，head 和重放回执一致。另跑完整 `test_w027_spacing_coverage.py` 的 3 项公开入口检查，覆盖正常、完整 C14、漏回和替换。Python 3.10.22 的 W027 审计及旧编码单测 8 项通过。LI 同源多区域及反向顶替按受测实现和[独立复核](W027/pm01-code-review.md)采信。
 
-[PR #99](https://github.com/LucianoHoult/Layauto/pull/99) 已合入 main，实际合并提交为 `7802d9c328a2090ff97fc28fd6213a0aaa6a7e6a`，完整 Git tree 为 `39e11d461f7094bc49ec1bf131ab81c198f7c223`，与交付树一致。两份干净 checkout 分别用 Python 3.10.22 和 3.12.14 跑整个 `tests/`，每边均收集 2,142 项。阶段验收等待两份实际运行结果及其逐项核对。
+[PR #99](https://github.com/LucianoHoult/Layauto/pull/99) 已合入 main，实际合并提交为 `7802d9c328a2090ff97fc28fd6213a0aaa6a7e6a`，完整 Git tree 为 `39e11d461f7094bc49ec1bf131ab81c198f7c223`，与交付树一致。两份干净 checkout 分别用 Python 3.10.22 和 3.12.14 跑整个 `tests/`，每边均收集 2,142 项。PM 逐项核对了两个解释器的有序收集清单、实际通过的用例和子测试。
+
+**合并版组合验证。** 将正常样本第 0 版交给第二个运行，并在关闭前移开临时输入目录。第二个运行仍从冻结内容完成十条检查、记录 `no_change` 并指向创建者的快照。原运行仍是 `sealed_open`。双违规版读回 `sealed_no_publication`，只报 T05 和 T07。两例的 M1 末格均为 130 DBU²，同键重放均返回原回执。两条指定线端在正常与双违规例分别为 5 nm 和 4 nm。[组合探针](W027/pm_integration.py)
+
+| 实际集成解释器 | 正式用例通过 | 子测试通过 | 本次全量耗时 |
+| --- | ---: | ---: | ---: |
+| Python 3.10.22 | 2,142 | 8 | 9,151.96 秒 |
+| Python 3.12.14 | 2,142 | 8 | 6,779.66 秒 |
+
+[阶段结果和摘要](W027/integration/stage-matrix.json) · [完整日志、命令、环境及组合输出](W027/integration/stage-matrix.tar.gz)
+
+验收范围为 M1 synthetic 单 cell 的 Stage 4/5 关闭。Stage 6 从已闭合的引用读取版本并按策略导出。[W028 三份核心产物及清单](W028-core-artifact-export.md)承接首个导出切片，正式文件验证、报告和 terminal 后续交付。
