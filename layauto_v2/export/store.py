@@ -13,7 +13,8 @@ from layauto_v2.domain.publication import ContentRef, Stage5RunRecord
 
 
 @contextmanager
-def _output_directory(site_parent: Path, relative: Path) -> Iterator[int]:
+def output_directory(site_parent: Path, relative: Path) -> Iterator[int]:
+    """Open or create a trusted relative output path below the captured site."""
     # Walk below the captured site with anchored descriptors. An existing
     # symlink in the policy namespace cannot redirect a later file operation.
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
@@ -28,7 +29,8 @@ def _output_directory(site_parent: Path, relative: Path) -> Iterator[int]:
         yield fd
 
 
-def _publish(fd: int, name: str, payload: bytes) -> tuple[int, str]:
+def publish_bytes(fd: int, name: str, payload: bytes) -> tuple[int, str]:
+    """Publish fully written bytes via an exclusive link and return size and SHA-256."""
     temporary = '.stage-' + uuid4().hex
     handle = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd)
     try:
@@ -56,7 +58,7 @@ def publish_set(site_parent: Path, directory: Path, export_attempt_id: str,
     objects = []
     location = directory.as_posix()
     try:
-        with _output_directory(site_parent, directory) as fd:
+        with output_directory(site_parent, directory) as fd:
             for name in ('manifest.json', *(name for _, name, _ in artifacts)):
                 location = (directory / name).as_posix()
                 try:
@@ -66,12 +68,12 @@ def publish_set(site_parent: Path, directory: Path, export_attempt_id: str,
                 raise ExportError('FinalObjectExists', location, 'immutable final path is occupied')
             for kind, name, data in artifacts:
                 location = (directory / name).as_posix()
-                size, checksum = _publish(fd, name, data)
+                size, checksum = publish_bytes(fd, name, data)
                 objects.append(ArtifactObject(kind, location, size, checksum))
             location = (directory / 'manifest.json').as_posix()
             manifest = ArtifactManifest(record.run_id, record.final_snapshot_ref, record.ordered_commit_ids,
                                         tuple(objects), location, record_ref, export_attempt_id)
-            _publish(fd, 'manifest.json', manifest.to_bytes())
+            publish_bytes(fd, 'manifest.json', manifest.to_bytes())
             return manifest
     except FileExistsError as exc:
         raise ExportError('FinalObjectExists', location, str(exc)) from exc

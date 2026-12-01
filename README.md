@@ -326,8 +326,45 @@ An eligible manifest yields a record even if an object later disappears.
 The synthetic profile runs six local checks and records five deferred external
 checks. A normal result requires review. A required violation or execution error
 rejects the set and retains the original RunRecord and a Stage 6 failure.
-Report generation and terminal publication follow in later stages.
+These validation results are the inputs to the reporting entries below.
 [W029 task and evidence](docs/tasks/W029-artifact-readback-validation.md)
+
+## Write the human and machine reports
+
+Use the W029 result for the selected manifest. Both views use its frozen checks,
+including their original evidence, timings and policy decisions. A W029
+rejection has its own reporting entry.
+
+```python
+from layauto_v2.pipeline import report_failure, report_success
+from layauto_v2.reporting import ReportingResult
+
+failure = validation.stage_failure
+if failure is None:
+    receipt = report_success(repository, request.run_id, manifest.uri, validation, "first")
+else:
+    receipt = report_failure(repository, request.run_id, manifest.uri, validation, failure, "first")
+
+print(receipt.validation_disposition, receipt.execution_status)
+for report in receipt.reports:
+    print(report.role, report.status, report.uri)
+saved = receipt.to_bytes()
+restored = ReportingResult.from_bytes(saved)
+```
+
+The entries verify the disk manifest and the captured policy before writing.
+A mismatched record raises a located `ReportingPrerequisiteError`. The captured
+site selects one Markdown and one JSON filename. Resolve each receipt URI
+against the captured site directory. The files are grouped by export, validation
+SHA-256 and report attempt ID. Replaying an attempt can reuse byte-identical
+read-only files.
+
+A successful write gives `execution_status="pass"` even when validation found
+a violation. A required write error gives `execution_status="error"`, a
+`6.reporting` failure and disposition `reject`. The receipt identifies the
+failed path and any readable sibling, and preserves the upstream validation
+disposition and original failure. Terminal publication belongs to the
+following Stage 6 step. [W030 reports and reproduction commands](docs/tasks/W030/handoff.md)
 
 ## Semantic normalization component
 
