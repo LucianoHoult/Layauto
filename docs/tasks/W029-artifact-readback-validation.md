@@ -46,3 +46,35 @@ PYTHONPATH=.:tests/contracts python -B docs/tasks/W029/pm_terminal_components.py
 ### 补修交接
 
 > 在原 W029 分支处理 PM-01。先复跑上述两个对调例。从磁盘 layout 的节点、区域和分量成员出发，与手写样本的命名区域及端子关系独立核对，给出出错端子、预期和实读的依据。两个对调例均须让 `oracle.json` 分项和 `fixture_oracle` 报 `fail`，保留 JSON 快照检查、其他可执行结果及整包 `reject`。正常、缺件和原 CDL 反例按各自原预期返回。保持本地物理分量与外部 body 关联的现有语义。补定向回归，请独立 reviewer 用另一组等大小分量或另一种错接复验，记录实际命令、证据和受测提交，推回原分支交 PM。仅跑新增及受影响检查。
+
+### PM-01 执行补修
+
+开发先在 `88d18c8dac9b2a76195b67b54a2fe7d179896896` 原样运行上面的 PM 探针，确认两种对调均出现 `json_components=fail`、`oracle.json=pass` 和 `fixture_oracle=pass`。受测修订为 `012864b4e468a40d4766a18ee4186a3d64affc4d`。[修前实测](W029/pm01-fix/before.json) · [修正与测试](https://github.com/LucianoHoult/Layauto/commit/012864b4e468a40d4766a18ee4186a3d64affc4d)
+
+验证器沿 layout.json 的端子 node_refs 找到实际节点、几何区域、图层与矩形。分割的 OD 区域按手写 oracle.fragments 命名，其余区域取 spec.shapes 的层和矩形；仅提供原四个 fixture 文件时，可从 expected/layout.json 已读取的 geometry 取得同一组原图名称。每个分量用实际成员的完整区域名单与 oracle.components 相配，然后核对端子所属器件、端子角色、节点区域、所引分量及成员关系。结果记录两侧的名称、成员、实物引用与手写依据。Body 的本地 BN/BP 和经外部上下文关联的电源网分别核验。
+
+| 公开入口输入 | 独立端子对照的实读 | oracle.json | fixture_oracle | 汇总 |
+| --- | --- | --- | --- | --- |
+| 正常 | MN0.S 接 ON.S / C_VSS，MP0.S 接 OP.S / C_VDD | pass | pass | requires_review |
+| 只换源极分量 | MN0.S 的节点仍为 ON.S，所引 C_VDD 含 OP.S、LP、MP；MP0.S 的节点仍为 OP.S，所引 C_VSS 含 ON.S、LN、MN。两节点均不属于所引分量 | fail | fail | reject |
+| 同时换节点和分量 | MN0.S 实接 OP.S / C_VDD，MP0.S 实接 ON.S / C_VSS。两个节点都属于所引分量，仍与手写端子规定相反 | fail | fail | reject |
+| 缺 GDS | GDS 读回和 fixture 的 GDS 分项报 error，fixture 内 CDL、layout、oracle 三项通过 | pass | error | reject |
+| 原 CDL 反例 | 实物 MN0.NFIN 为 6，快照及独立 CDL 期望均为 5，定位 output.cdl:2:23 | pass | fail | reject |
+
+两个错接样本的实际 JSON 长度与 SHA-256 均符合各自 marker。每份记录保留 11 项检查和四个 fixture 分项。错接样本的 JSON 快照检查也各自给出 fail，GDS、CDL、审计就绪及十条正式规则检查通过。五项外部检查仍为 deferred。[全部实测](W029/pm01-fix/results.json) · [仅换分量的完整记录](W029/pm01-fix/records/pm-swapped.json) · [同时换节点和分量的完整记录](W029/pm01-fix/records/pm-swapped-node-and-component.json)
+
+独立 reviewer 另将 MN0.D 的节点换成 MP0.D 的节点。两者都在 C_Y，网络同为 Y；新版从矩形辨出实读 OP.D，期望 ON.D。正常和错接两组都保留了本地 body 分量与上下文电源关联。[独立复核与复跑命令](W029/pm01-review/review.md)
+
+**验证范围与复跑。** 在仓库根目录使用 CPython 3.12.14、pytest 9.2.0 和 mypy 2.4.1。取证脚本的两个参数分别是新的临时站点父目录和证据输出目录。它调用原 PM 探针和原 CDL 正反样本生成器，重算实际字节的长度与 SHA-256，并核对仓库只读性。
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W029/pm01-fix/evidence.py /tmp/w029-pm01-sites /tmp/w029-pm01-evidence
+python -B -m pytest -p no:cacheprovider -q tests/contracts/test_w029_fixture_policy.py --tb=short
+python -m pytest -q tests/contracts/test_w029_readback.py \
+    tests/contracts/test_w029_gds.py::test_one_third_nm_preserves_all_physical_coordinates \
+    tests/contracts/test_w029_gds.py::test_shorter_m1_with_published_digest_is_located \
+    tests/contracts/test_w029_cdl_layout.py::test_json_with_matching_digest_but_wrong_version_reaches_public_validation
+python -m mypy
+```
+
+新增及受影响测试共 **22 项通过**。fixture 策略组 14 项（7 项新增）耗时 93.56 秒，公开读回组合 8 项耗时 230.33 秒。严格类型检查 133 个源文件通过。六次公开入口取证含建样、关闭、导出和验证，耗时 150.83 秒。独立复核提交为 `7d06d5503395c93452e79ad46d2d16f0246165bc`，实测证据提交为 `a0bea5b4b1d1d488dd48d2487276bba12e7c6399`。本次沿用原交付的打包配置、安装入口和上游导出证据，双解释器全量保留在 Stage 6 集成节点。PM-01 补修交 PM 重新验收。
