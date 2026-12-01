@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为已验收，已通过 [PM 合并前复验](#pm2-receipt)，等待 main 集成。** W028 已在 [main 合并版完成组合验证](W028-core-artifact-export.md#pm2-integration)。执行分支为 `codex/w029-artifact-readback-validation`。 目标是让调用者能回答“清单里的文件拿得到吗，实际文件忠于哪一版，哪些检查真正做过”。范围为当前 synthetic 单 cell 的成功无修改路径。正式报告和 terminal 在验证结果之后接入。[W028 文件与清单](W028-core-artifact-export.md) · [架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.5 验证模型](../architecture.md#105-validation-model)
+**阶段为已验收并完成 [main 合并版组合验证](#pm3-integration)。** W028 已在 [main 合并版完成组合验证](W028-core-artifact-export.md#pm2-integration)。执行分支为 `codex/w029-artifact-readback-validation`。 目标是让调用者能回答“清单里的文件拿得到吗，实际文件忠于哪一版，哪些检查真正做过”。范围为当前 synthetic 单 cell 的成功无修改路径。正式报告和 terminal 在验证结果之后接入。[W028 文件与清单](W028-core-artifact-export.md) · [架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.5 验证模型](../architecture.md#105-validation-model)
 
 | 验收项 | 可观察结果 |
 | --- | --- |
@@ -88,3 +88,23 @@ PM 在交付提交 `db17ca6a22306ca8be51769d10edf71d90211aff` 上，以 CPython 
 PM 另用 `ValidationResult.from_bytes` 解读执行方的两份完整错接记录，逐件核对 11 项结果及 MN0.S、MP0.S 的预期与实读区域、分量和成员关系。独立 reviewer 的同网同分量漏极反例在相同产品树上成立。产品、测试和构建配置均与受测提交 `012864b4e468a40d4766a18ee4186a3d64affc4d` 相同。补修的 22 项定向检查及 133 文件 typing 采信该受测版，原交付证据按所覆盖且未变的范围采信。[执行证据](W029/pm01-fix/results.json) · [独立复核](W029/pm01-review/review.md)
 
 **PM-01 关闭，A1–A5 通过合并前验收。** 合并版将组合运行 W028 导出、W029 回读和验证结果解码，双解释器全量在 Stage 6 阶段验收时执行。范围为当前 synthetic 单 cell 无修改流程。
+
+<a id="pm3-integration"></a>
+
+## PM3　main 合并版组合验证
+
+[PR #103](https://github.com/LucianoHoult/Layauto/pull/103) 合并提交为 `acbb42314df51cf5e077e8ddf4166d465ab9f499`，与 PM2 验收头 `501dfac3679c4062cf59cf8b42bdf2ff5417b15e` 的完整树相同。以下两组在合并提交的独立工作区各从实际样本建版，经 W027 关闭、W028 导出、W029 验证，再解码 ValidationResult。两组的仓库观测均前后一致。
+
+| 环境 | 比较 | 实物与结果 |
+| --- | --- | --- |
+| Python 3.10.22 | 同快照的正常与错误 CDL | 正常六项本地通过、五项延期，汇总 requires_review。40 条原图、M1 端点 X=45 nm、末格 130 DBU²、FIN 5/7 可从产物读出。仅把导出 CDL 的 MN0.NFIN 改为 6 后，162 字节与清单摘要仍正确。快照和 fixture 均在 output.cdl:2:23 报 5→6，整包 reject。 |
+| Python 3.12.14 | 同属网络 Y、同属分量 C_Y 的两个漏极 | 正常件中 MN0.D 引用 ON.D。将该节点换为 OP.D，节点仍属于 C_Y，快照检查与独立样本检查均报错。oracle 定位到端子 0 的 node_refs/0，保留两侧区域及完整分量成员。其余四项本地检查通过。两个本地 body 分量与外部电源支持可以分别追溯。 |
+
+[实际合并版的运行引用、文件摘要与定位](W029/pm03-integration.json)。在仓库根目录、对应版本的开发环境中分别执行：
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W029/example.py "$(mktemp -d)"
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W029/pm01-review/drain_probe.py
+```
+
+**W029 集成验收通过。** [W030](W030-stage6-run-reports.md) 接续两份运行报告与 ReportingResult。双版本全量回归在 Stage 6 终态集成时执行，本次为合并版定向组合检查。

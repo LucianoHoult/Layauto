@@ -4,7 +4,9 @@
 
 ## 当前节点
 
-**[W029 合并前验收通过](tasks/W029-artifact-readback-validation.md#pm2-receipt)。** PM-01 已关闭，等待 main 集成及组合复验。
+**当前派发 [W030 运行报告](tasks/W030-stage6-run-reports.md)。** 执行分支为 `codex/w030-stage6-run-reports`。从一次运行的冻结记录生成人读和机读报告，分别记录验证结论和报告写入结果。
+
+**[W029 已验收并合入 main](tasks/W029-artifact-readback-validation.md#pm3-integration)。** PM-01 已关闭。三件实物可对照快照和手写样本验证，错 CDL 及同分量内接错漏极均能定位。
 
 **[W028 已验收并合入 main](tasks/W028-core-artifact-export.md#pm2-integration)。** 合并版已读回 CUT 样本的三份实际文件并核对清单，失败关闭和写入中断的行为已验证。
 
