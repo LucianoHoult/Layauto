@@ -301,7 +301,10 @@ See the [W028 sample, files and reproduction commands](docs/tasks/W028/handoff.m
 
 Pass the checking run ID and the manifest URI returned by W028. The reader uses
 the captured site directory, policy and final snapshot. The W003 fixture profile
-also reads the site's `oracle.json` and three files under `expected/`.
+also reads the site's `oracle.json` and three files under `expected/`. To identify
+terminal regions it uses the rectangles in `oracle.json#/fragments` for split OD
+and the named drawn shapes in `spec.json`. Sites with just the four expectation
+files supply the same drawn shapes in `expected/layout.json#/geometry`.
 
 ```python
 from layauto_v2.pipeline import validate_core_artifacts
