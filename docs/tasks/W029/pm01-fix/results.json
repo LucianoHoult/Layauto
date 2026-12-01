@@ -1,0 +1,899 @@
+{
+  "source_commit": "012864b4e468a40d4766a18ee4186a3d64affc4d",
+  "python": "3.12.14",
+  "command": "PYTHONPATH=.:tests/contracts python -B docs/tasks/W029/pm01-fix/evidence.py WORK OUTPUT",
+  "seconds": 150.833027,
+  "probes": {
+    "pm": {
+      "seconds": 78.417022,
+      "cases": {
+        "normal": {
+          "manifest": {
+            "byte_offset": null,
+            "column": null,
+            "field": null,
+            "line": null,
+            "record_index": null,
+            "sha256": "2390e0df34ca5809d92a9273e7e7371877cfcdd195df5889be6185d35c74ebf9",
+            "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/normal/manifest.json"
+          },
+          "run_record": "run_record:pm-w029-terminal:247ba14766bc7867ec98b382b8e19efa9d900af1a4acf9eae794ffbbb821315b",
+          "snapshot": "snapshot:pm-w029-terminal:9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65",
+          "aggregate": "requires_review",
+          "record": null,
+          "record_sha256": "34164d929e52736a51a4f6f302171ae01bb5d779e56f2cd72aec2bdaf75129ad",
+          "objects": {
+            "gds": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/normal/output.gds",
+              "declared_size": 2678,
+              "declared_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7",
+              "observation": "matched",
+              "actual_size": 2678,
+              "actual_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7"
+            },
+            "cdl": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/normal/output.cdl",
+              "declared_size": 162,
+              "declared_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de",
+              "observation": "matched",
+              "actual_size": 162,
+              "actual_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de"
+            },
+            "json": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/normal/layout.json",
+              "declared_size": 546479,
+              "declared_sha256": "8160a4812918c1a35bc0cdc7eeb93a753eeeaf24a3fdb49999860535586c6c05",
+              "observation": "matched",
+              "actual_size": 546479,
+              "actual_sha256": "8160a4812918c1a35bc0cdc7eeb93a753eeeaf24a3fdb49999860535586c6c05"
+            }
+          },
+          "checks": {
+            "geometry_readback": "pass",
+            "cdl_semantics": "pass",
+            "json_components": "pass",
+            "fixture_oracle": "pass",
+            "audit_readiness": "pass",
+            "all_mandatory_toy_rules": "pass",
+            "calibre_drc": "deferred",
+            "calibre_lvs": "deferred",
+            "production_downstream_open_syntax": "deferred",
+            "virtuoso_dry_run": "deferred",
+            "virtuoso_readback": "deferred"
+          },
+          "fixture_parts": {
+            "expected/layout.json": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.cdl": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.gds": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "oracle.json": {
+              "coverage": "complete",
+              "status": "pass"
+            }
+          },
+          "failure_locations": {},
+          "normal_terminal_relations": [
+            {
+              "component": "C_Y",
+              "device": "MN0",
+              "net": "Y",
+              "region": "ON.D",
+              "role": "D"
+            },
+            {
+              "component": "C_A",
+              "device": "MN0",
+              "net": "A",
+              "region": "G",
+              "role": "G"
+            },
+            {
+              "component": "C_VSS",
+              "device": "MN0",
+              "net": "VSS",
+              "region": "ON.S",
+              "role": "S"
+            },
+            {
+              "component": "C_BN",
+              "device": "MN0",
+              "net": "VSS",
+              "region": "BN",
+              "role": "B"
+            },
+            {
+              "component": "C_Y",
+              "device": "MP0",
+              "net": "Y",
+              "region": "OP.D",
+              "role": "D"
+            },
+            {
+              "component": "C_A",
+              "device": "MP0",
+              "net": "A",
+              "region": "G",
+              "role": "G"
+            },
+            {
+              "component": "C_VDD",
+              "device": "MP0",
+              "net": "VDD",
+              "region": "OP.S",
+              "role": "S"
+            },
+            {
+              "component": "C_BP",
+              "device": "MP0",
+              "net": "VDD",
+              "region": "BP",
+              "role": "B"
+            }
+          ],
+          "shape_source": "spec.json#/shapes",
+          "terminal_sources": {
+            "MN0": {
+              "terminal_index": 2,
+              "observed_net": "VSS",
+              "component": "656bd9b055f519897cb4f4e86da8a0f713eea6022d6a46cc6dec00fa814de16d",
+              "member_count": 3,
+              "component_OD_rects": [
+                [
+                  20,
+                  20,
+                  58,
+                  70
+                ]
+              ],
+              "contains_terminal_node": true
+            },
+            "MP0": {
+              "terminal_index": 6,
+              "observed_net": "VDD",
+              "component": "953e951cb324f413acdd8b1b4f1972185f4eafc0fbc718da9bb40fb0e474eae2",
+              "member_count": 3,
+              "component_OD_rects": [
+                [
+                  20,
+                  110,
+                  58,
+                  180
+                ]
+              ],
+              "contains_terminal_node": true
+            }
+          }
+        },
+        "swapped": {
+          "manifest": {
+            "byte_offset": null,
+            "column": null,
+            "field": null,
+            "line": null,
+            "record_index": null,
+            "sha256": "5df114b610044da6c2dcc9f464120ad08b619cae583d9777024d7cdc0fd076f0",
+            "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/manifest.json"
+          },
+          "run_record": "run_record:pm-w029-terminal:247ba14766bc7867ec98b382b8e19efa9d900af1a4acf9eae794ffbbb821315b",
+          "snapshot": "snapshot:pm-w029-terminal:9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65",
+          "aggregate": "reject",
+          "record": "records/pm-swapped.json",
+          "record_sha256": "e9744c3e2ded5af708019cc3b34a9a3b6a19499a2cc48fa36725a074c11ed3cd",
+          "objects": {
+            "gds": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/output.gds",
+              "declared_size": 2678,
+              "declared_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7",
+              "observation": "matched",
+              "actual_size": 2678,
+              "actual_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7"
+            },
+            "cdl": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/output.cdl",
+              "declared_size": 162,
+              "declared_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de",
+              "observation": "matched",
+              "actual_size": 162,
+              "actual_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de"
+            },
+            "json": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json",
+              "declared_size": 546479,
+              "declared_sha256": "72b2de037ef2fcb7511a240f2716f9863b631ad3af7fd94237daede9580d2947",
+              "observation": "matched",
+              "actual_size": 546479,
+              "actual_sha256": "72b2de037ef2fcb7511a240f2716f9863b631ad3af7fd94237daede9580d2947"
+            }
+          },
+          "checks": {
+            "geometry_readback": "pass",
+            "cdl_semantics": "pass",
+            "json_components": "fail",
+            "fixture_oracle": "fail",
+            "audit_readiness": "pass",
+            "all_mandatory_toy_rules": "pass",
+            "calibre_drc": "deferred",
+            "calibre_lvs": "deferred",
+            "production_downstream_open_syntax": "deferred",
+            "virtuoso_dry_run": "deferred",
+            "virtuoso_readback": "deferred"
+          },
+          "fixture_parts": {
+            "expected/layout.json": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.cdl": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.gds": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "oracle.json": {
+              "coverage": "degraded",
+              "details": {
+                "mismatches": [
+                  {
+                    "actual": {
+                      "component": "C_VDD",
+                      "component_id": "953e951cb324f413acdd8b1b4f1972185f4eafc0fbc718da9bb40fb0e474eae2",
+                      "members": [
+                        "LP",
+                        "MP",
+                        "OP.S"
+                      ],
+                      "node_id": "9a9935a3d622b9e5f91cb501001bc6ca4bfc4549d62d8347d59db414f93c9d01",
+                      "node_in_component": false,
+                      "rectangles": [
+                        [
+                          20,
+                          20,
+                          58,
+                          70
+                        ]
+                      ],
+                      "region": "ON.S",
+                      "region_id": "65e382cd53097f8e95d8beeca5d7754296537e511b916abb9ad4c0ea09064775"
+                    },
+                    "device": "MN0",
+                    "expected": {
+                      "component": "C_VSS",
+                      "members": [
+                        "LN",
+                        "MN",
+                        "ON.S"
+                      ],
+                      "region": "ON.S"
+                    },
+                    "location": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/terminals/2/component_refs/0",
+                    "role": "S"
+                  },
+                  {
+                    "actual": {
+                      "component": "C_VSS",
+                      "component_id": "656bd9b055f519897cb4f4e86da8a0f713eea6022d6a46cc6dec00fa814de16d",
+                      "members": [
+                        "LN",
+                        "MN",
+                        "ON.S"
+                      ],
+                      "node_id": "845ce2df20f6a5c9f8f53cabf37be4631592573cc077155856581d7dd22586c7",
+                      "node_in_component": false,
+                      "rectangles": [
+                        [
+                          20,
+                          110,
+                          58,
+                          180
+                        ]
+                      ],
+                      "region": "OP.S",
+                      "region_id": "2876d12ab978fac7da4d225b182373b3ac604628a610e9e7411a83698a62b911"
+                    },
+                    "device": "MP0",
+                    "expected": {
+                      "component": "C_VDD",
+                      "members": [
+                        "LP",
+                        "MP",
+                        "OP.S"
+                      ],
+                      "region": "OP.S"
+                    },
+                    "location": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/terminals/6/component_refs/0",
+                    "role": "S"
+                  }
+                ]
+              },
+              "evidence_refs": [
+                "oracle.json#/terminals/2",
+                "oracle.json#/fragments/0",
+                "oracle.json#/components/0",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/terminals/2/component_refs/0",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/connectivity/nodes/9a9935a3d622b9e5f91cb501001bc6ca4bfc4549d62d8347d59db414f93c9d01",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/geometry/regions/65e382cd53097f8e95d8beeca5d7754296537e511b916abb9ad4c0ea09064775",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/connectivity/components/953e951cb324f413acdd8b1b4f1972185f4eafc0fbc718da9bb40fb0e474eae2",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/connectivity/nodes/2c09464b5310a976d1c91f6a74b525ea10bb43c0af87a6933db3f2258797cd58",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/geometry/regions/87d06a309a925fd14e584a2f4495504e63abc3ad1063811a7df971ab25c5f0cc",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/connectivity/nodes/845ce2df20f6a5c9f8f53cabf37be4631592573cc077155856581d7dd22586c7",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/geometry/regions/2876d12ab978fac7da4d225b182373b3ac604628a610e9e7411a83698a62b911",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/connectivity/nodes/beee05e89e244766ea3c91c038f016e4c1d54a7288de2e98822cb9558a1f1f57",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/geometry/regions/5ed18de9ea84ba41a7dadc6de0d2142e4bb57a7852384e5b90b003ff4ca669cc",
+                "oracle.json#/terminals/6",
+                "oracle.json#/fragments/2",
+                "oracle.json#/components/1",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/terminals/6/component_refs/0",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/connectivity/components/656bd9b055f519897cb4f4e86da8a0f713eea6022d6a46cc6dec00fa814de16d",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/connectivity/nodes/362fce44efd9b8b1651e2fa38b35775cf1e9d53eca42168f6cfc1014c3280fb4",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/geometry/regions/e8199cd9cba7a46c23b3e332688ac4871b9e4854f26a67a5708a95cc47ae2757",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/connectivity/nodes/7fce9f6dfaf13a99f00b7431564f03882de82365c8c1be781c4237418d5a3a5f",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/geometry/regions/ba2d47b831631b57b9b974e767c079def342d08b8ac210ac3b1407f71cee9d36"
+              ],
+              "location": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/terminals/2/component_refs/0",
+              "reason": "MN0.S expected ON.S in C_VSS, observed node ON.S, referenced component C_VDD. MP0.S expected OP.S in C_VDD, observed node OP.S, referenced component C_VSS",
+              "status": "fail"
+            }
+          },
+          "failure_locations": {
+            "json_components": [
+              "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/terminals/2/component_refs/0/sha256"
+            ],
+            "fixture_oracle": [
+              "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped/layout.json#/state/terminals/2/component_refs/0"
+            ]
+          },
+          "terminal_sources": {
+            "MN0": {
+              "terminal_index": 2,
+              "observed_net": "VSS",
+              "component": "953e951cb324f413acdd8b1b4f1972185f4eafc0fbc718da9bb40fb0e474eae2",
+              "member_count": 3,
+              "component_OD_rects": [
+                [
+                  20,
+                  110,
+                  58,
+                  180
+                ]
+              ],
+              "contains_terminal_node": false
+            },
+            "MP0": {
+              "terminal_index": 6,
+              "observed_net": "VDD",
+              "component": "656bd9b055f519897cb4f4e86da8a0f713eea6022d6a46cc6dec00fa814de16d",
+              "member_count": 3,
+              "component_OD_rects": [
+                [
+                  20,
+                  20,
+                  58,
+                  70
+                ]
+              ],
+              "contains_terminal_node": false
+            }
+          }
+        },
+        "swapped-node-and-component": {
+          "manifest": {
+            "byte_offset": null,
+            "column": null,
+            "field": null,
+            "line": null,
+            "record_index": null,
+            "sha256": "daad2ab268733bf26acb5ab041864c672005e9b35c52c8b6b6f4c231c3c5caf6",
+            "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/manifest.json"
+          },
+          "run_record": "run_record:pm-w029-terminal:247ba14766bc7867ec98b382b8e19efa9d900af1a4acf9eae794ffbbb821315b",
+          "snapshot": "snapshot:pm-w029-terminal:9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65",
+          "aggregate": "reject",
+          "record": "records/pm-swapped-node-and-component.json",
+          "record_sha256": "4ea4ba4a319386113f57b933b28e845b1b5e4f3b191636db5bc9d2d971c345a6",
+          "objects": {
+            "gds": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/output.gds",
+              "declared_size": 2678,
+              "declared_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7",
+              "observation": "matched",
+              "actual_size": 2678,
+              "actual_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7"
+            },
+            "cdl": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/output.cdl",
+              "declared_size": 162,
+              "declared_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de",
+              "observation": "matched",
+              "actual_size": 162,
+              "actual_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de"
+            },
+            "json": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json",
+              "declared_size": 546479,
+              "declared_sha256": "cf2e5995b1541db88e76952f2d4e9bbffdf99acef42f4e871aea7c319e140abe",
+              "observation": "matched",
+              "actual_size": 546479,
+              "actual_sha256": "cf2e5995b1541db88e76952f2d4e9bbffdf99acef42f4e871aea7c319e140abe"
+            }
+          },
+          "checks": {
+            "geometry_readback": "pass",
+            "cdl_semantics": "pass",
+            "json_components": "fail",
+            "fixture_oracle": "fail",
+            "audit_readiness": "pass",
+            "all_mandatory_toy_rules": "pass",
+            "calibre_drc": "deferred",
+            "calibre_lvs": "deferred",
+            "production_downstream_open_syntax": "deferred",
+            "virtuoso_dry_run": "deferred",
+            "virtuoso_readback": "deferred"
+          },
+          "fixture_parts": {
+            "expected/layout.json": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.cdl": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.gds": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "oracle.json": {
+              "coverage": "degraded",
+              "details": {
+                "mismatches": [
+                  {
+                    "actual": {
+                      "component": "C_VDD",
+                      "component_id": "953e951cb324f413acdd8b1b4f1972185f4eafc0fbc718da9bb40fb0e474eae2",
+                      "members": [
+                        "LP",
+                        "MP",
+                        "OP.S"
+                      ],
+                      "node_id": "845ce2df20f6a5c9f8f53cabf37be4631592573cc077155856581d7dd22586c7",
+                      "node_in_component": true,
+                      "rectangles": [
+                        [
+                          20,
+                          110,
+                          58,
+                          180
+                        ]
+                      ],
+                      "region": "OP.S",
+                      "region_id": "2876d12ab978fac7da4d225b182373b3ac604628a610e9e7411a83698a62b911"
+                    },
+                    "device": "MN0",
+                    "expected": {
+                      "component": "C_VSS",
+                      "members": [
+                        "LN",
+                        "MN",
+                        "ON.S"
+                      ],
+                      "region": "ON.S"
+                    },
+                    "location": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/terminals/2/node_refs/0",
+                    "role": "S"
+                  },
+                  {
+                    "actual": {
+                      "component": "C_VSS",
+                      "component_id": "656bd9b055f519897cb4f4e86da8a0f713eea6022d6a46cc6dec00fa814de16d",
+                      "members": [
+                        "LN",
+                        "MN",
+                        "ON.S"
+                      ],
+                      "node_id": "9a9935a3d622b9e5f91cb501001bc6ca4bfc4549d62d8347d59db414f93c9d01",
+                      "node_in_component": true,
+                      "rectangles": [
+                        [
+                          20,
+                          20,
+                          58,
+                          70
+                        ]
+                      ],
+                      "region": "ON.S",
+                      "region_id": "65e382cd53097f8e95d8beeca5d7754296537e511b916abb9ad4c0ea09064775"
+                    },
+                    "device": "MP0",
+                    "expected": {
+                      "component": "C_VDD",
+                      "members": [
+                        "LP",
+                        "MP",
+                        "OP.S"
+                      ],
+                      "region": "OP.S"
+                    },
+                    "location": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/terminals/6/node_refs/0",
+                    "role": "S"
+                  }
+                ]
+              },
+              "evidence_refs": [
+                "oracle.json#/terminals/2",
+                "oracle.json#/fragments/0",
+                "oracle.json#/components/0",
+                "oracle.json#/fragments/2",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/terminals/2/node_refs/0",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/connectivity/nodes/845ce2df20f6a5c9f8f53cabf37be4631592573cc077155856581d7dd22586c7",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/geometry/regions/2876d12ab978fac7da4d225b182373b3ac604628a610e9e7411a83698a62b911",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/connectivity/components/953e951cb324f413acdd8b1b4f1972185f4eafc0fbc718da9bb40fb0e474eae2",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/connectivity/nodes/2c09464b5310a976d1c91f6a74b525ea10bb43c0af87a6933db3f2258797cd58",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/geometry/regions/87d06a309a925fd14e584a2f4495504e63abc3ad1063811a7df971ab25c5f0cc",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/connectivity/nodes/beee05e89e244766ea3c91c038f016e4c1d54a7288de2e98822cb9558a1f1f57",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/geometry/regions/5ed18de9ea84ba41a7dadc6de0d2142e4bb57a7852384e5b90b003ff4ca669cc",
+                "oracle.json#/terminals/6",
+                "oracle.json#/components/1",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/terminals/6/node_refs/0",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/connectivity/nodes/9a9935a3d622b9e5f91cb501001bc6ca4bfc4549d62d8347d59db414f93c9d01",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/geometry/regions/65e382cd53097f8e95d8beeca5d7754296537e511b916abb9ad4c0ea09064775",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/connectivity/components/656bd9b055f519897cb4f4e86da8a0f713eea6022d6a46cc6dec00fa814de16d",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/connectivity/nodes/362fce44efd9b8b1651e2fa38b35775cf1e9d53eca42168f6cfc1014c3280fb4",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/geometry/regions/e8199cd9cba7a46c23b3e332688ac4871b9e4854f26a67a5708a95cc47ae2757",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/connectivity/nodes/7fce9f6dfaf13a99f00b7431564f03882de82365c8c1be781c4237418d5a3a5f",
+                "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/geometry/regions/ba2d47b831631b57b9b974e767c079def342d08b8ac210ac3b1407f71cee9d36"
+              ],
+              "location": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/terminals/2/node_refs/0",
+              "reason": "MN0.S expected ON.S in C_VSS, observed node OP.S, referenced component C_VDD. MP0.S expected OP.S in C_VDD, observed node ON.S, referenced component C_VSS",
+              "status": "fail"
+            }
+          },
+          "failure_locations": {
+            "json_components": [
+              "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/terminals/2/component_refs/0/sha256"
+            ],
+            "fixture_oracle": [
+              "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/swapped-node-and-component/layout.json#/state/terminals/2/node_refs/0"
+            ]
+          },
+          "terminal_sources": {
+            "MN0": {
+              "terminal_index": 2,
+              "observed_net": "VSS",
+              "component": "953e951cb324f413acdd8b1b4f1972185f4eafc0fbc718da9bb40fb0e474eae2",
+              "member_count": 3,
+              "component_OD_rects": [
+                [
+                  20,
+                  110,
+                  58,
+                  180
+                ]
+              ],
+              "contains_terminal_node": true
+            },
+            "MP0": {
+              "terminal_index": 6,
+              "observed_net": "VDD",
+              "component": "656bd9b055f519897cb4f4e86da8a0f713eea6022d6a46cc6dec00fa814de16d",
+              "member_count": 3,
+              "component_OD_rects": [
+                [
+                  20,
+                  20,
+                  58,
+                  70
+                ]
+              ],
+              "contains_terminal_node": true
+            }
+          }
+        },
+        "missing-gds": {
+          "manifest": {
+            "byte_offset": null,
+            "column": null,
+            "field": null,
+            "line": null,
+            "record_index": null,
+            "sha256": "d575133eadef7f1d9225ee6c523867f9d41682b3f6efbbb4f1fe17c059007a5f",
+            "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/missing-gds/manifest.json"
+          },
+          "run_record": "run_record:pm-w029-terminal:247ba14766bc7867ec98b382b8e19efa9d900af1a4acf9eae794ffbbb821315b",
+          "snapshot": "snapshot:pm-w029-terminal:9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65",
+          "aggregate": "reject",
+          "record": null,
+          "record_sha256": "378366e5fe822a9b72cc88a24284739622d8705d930dcd497ad00c468ad575f3",
+          "objects": {
+            "gds": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/missing-gds/output.gds",
+              "declared_size": 2678,
+              "declared_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7",
+              "observation": "missing"
+            },
+            "cdl": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/missing-gds/output.cdl",
+              "declared_size": 162,
+              "declared_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de",
+              "observation": "matched",
+              "actual_size": 162,
+              "actual_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de"
+            },
+            "json": {
+              "uri": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/missing-gds/layout.json",
+              "declared_size": 546479,
+              "declared_sha256": "8160a4812918c1a35bc0cdc7eeb93a753eeeaf24a3fdb49999860535586c6c05",
+              "observation": "matched",
+              "actual_size": 546479,
+              "actual_sha256": "8160a4812918c1a35bc0cdc7eeb93a753eeeaf24a3fdb49999860535586c6c05"
+            }
+          },
+          "checks": {
+            "geometry_readback": "error",
+            "cdl_semantics": "pass",
+            "json_components": "pass",
+            "fixture_oracle": "error",
+            "audit_readiness": "pass",
+            "all_mandatory_toy_rules": "pass",
+            "calibre_drc": "deferred",
+            "calibre_lvs": "deferred",
+            "production_downstream_open_syntax": "deferred",
+            "virtuoso_dry_run": "deferred",
+            "virtuoso_readback": "deferred"
+          },
+          "fixture_parts": {
+            "expected/layout.json": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.cdl": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.gds": {
+              "coverage": "none",
+              "details": {},
+              "evidence_refs": [],
+              "location": "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/missing-gds/output.gds",
+              "reason": "gds bytes unavailable for fixture comparison",
+              "status": "error"
+            },
+            "oracle.json": {
+              "coverage": "complete",
+              "status": "pass"
+            }
+          },
+          "failure_locations": {
+            "geometry_readback": [
+              "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/missing-gds/output.gds"
+            ],
+            "fixture_oracle": [
+              "outputs/pm-w029-terminal/9655f7e561b0a56edf7b5aa1ca5c6b32b53da6b48fd8e812c56c4baa875f4a65/missing-gds/output.gds"
+            ]
+          },
+          "terminal_sources": {
+            "MN0": {
+              "terminal_index": 2,
+              "observed_net": "VSS",
+              "component": "656bd9b055f519897cb4f4e86da8a0f713eea6022d6a46cc6dec00fa814de16d",
+              "member_count": 3,
+              "component_OD_rects": [
+                [
+                  20,
+                  20,
+                  58,
+                  70
+                ]
+              ],
+              "contains_terminal_node": true
+            },
+            "MP0": {
+              "terminal_index": 6,
+              "observed_net": "VDD",
+              "component": "953e951cb324f413acdd8b1b4f1972185f4eafc0fbc718da9bb40fb0e474eae2",
+              "member_count": 3,
+              "component_OD_rects": [
+                [
+                  20,
+                  110,
+                  58,
+                  180
+                ]
+              ],
+              "contains_terminal_node": true
+            }
+          }
+        }
+      },
+      "repository_unchanged": true
+    },
+    "cdl": {
+      "seconds": 72.413407,
+      "cases": {
+        "normal": {
+          "manifest": {
+            "byte_offset": null,
+            "column": null,
+            "field": null,
+            "line": null,
+            "record_index": null,
+            "sha256": "cbe6549361d9155d0e9034e4d67d3b50cc95cae5b8ae2c25818666533f83c1fa",
+            "uri": "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/normal/manifest.json"
+          },
+          "run_record": "run_record:w029-demo:9e6cd4180b0ca794baa2300cddd26c89fdc585e9f4a9d2398b8d0af97d2fef0b",
+          "snapshot": "snapshot:w029-demo:ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6",
+          "aggregate": "requires_review",
+          "record": null,
+          "record_sha256": "5e281617494a8c765f748a652e233eb36e9f71b12682ecfb2605c7870da20221",
+          "objects": {
+            "gds": {
+              "uri": "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/normal/output.gds",
+              "declared_size": 2678,
+              "declared_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7",
+              "observation": "matched",
+              "actual_size": 2678,
+              "actual_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7"
+            },
+            "cdl": {
+              "uri": "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/normal/output.cdl",
+              "declared_size": 162,
+              "declared_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de",
+              "observation": "matched",
+              "actual_size": 162,
+              "actual_sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de"
+            },
+            "json": {
+              "uri": "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/normal/layout.json",
+              "declared_size": 546087,
+              "declared_sha256": "76bcdd7a9d46832a4b462bb4449090982bc17bcceaab3f6a3c0b41dec4e656dc",
+              "observation": "matched",
+              "actual_size": 546087,
+              "actual_sha256": "76bcdd7a9d46832a4b462bb4449090982bc17bcceaab3f6a3c0b41dec4e656dc"
+            }
+          },
+          "checks": {
+            "geometry_readback": "pass",
+            "cdl_semantics": "pass",
+            "json_components": "pass",
+            "fixture_oracle": "pass",
+            "audit_readiness": "pass",
+            "all_mandatory_toy_rules": "pass",
+            "calibre_drc": "deferred",
+            "calibre_lvs": "deferred",
+            "production_downstream_open_syntax": "deferred",
+            "virtuoso_dry_run": "deferred",
+            "virtuoso_readback": "deferred"
+          },
+          "fixture_parts": {
+            "expected/layout.json": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.cdl": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.gds": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "oracle.json": {
+              "coverage": "complete",
+              "status": "pass"
+            }
+          },
+          "failure_locations": {}
+        },
+        "wrong-cdl": {
+          "manifest": {
+            "byte_offset": null,
+            "column": null,
+            "field": null,
+            "line": null,
+            "record_index": null,
+            "sha256": "ed2651bb949c197645ec29c6281a8fbeae6d65bcdeec4abd2695ac00d6fd1a3c",
+            "uri": "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/wrong-cdl/manifest.json"
+          },
+          "run_record": "run_record:w029-demo:9e6cd4180b0ca794baa2300cddd26c89fdc585e9f4a9d2398b8d0af97d2fef0b",
+          "snapshot": "snapshot:w029-demo:ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6",
+          "aggregate": "reject",
+          "record": null,
+          "record_sha256": "713b18dc7f62f5bd53c9b7957a4bf8937dc0d75359ac721dc59c27eca8823999",
+          "objects": {
+            "gds": {
+              "uri": "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/wrong-cdl/output.gds",
+              "declared_size": 2678,
+              "declared_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7",
+              "observation": "matched",
+              "actual_size": 2678,
+              "actual_sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7"
+            },
+            "cdl": {
+              "uri": "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/wrong-cdl/output.cdl",
+              "declared_size": 162,
+              "declared_sha256": "ac5e972e3051bc7a169a5b924fb3d764aefb34b698819f5ddb9a72f81a356cab",
+              "observation": "matched",
+              "actual_size": 162,
+              "actual_sha256": "ac5e972e3051bc7a169a5b924fb3d764aefb34b698819f5ddb9a72f81a356cab"
+            },
+            "json": {
+              "uri": "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/wrong-cdl/layout.json",
+              "declared_size": 546087,
+              "declared_sha256": "76bcdd7a9d46832a4b462bb4449090982bc17bcceaab3f6a3c0b41dec4e656dc",
+              "observation": "matched",
+              "actual_size": 546087,
+              "actual_sha256": "76bcdd7a9d46832a4b462bb4449090982bc17bcceaab3f6a3c0b41dec4e656dc"
+            }
+          },
+          "checks": {
+            "geometry_readback": "pass",
+            "cdl_semantics": "fail",
+            "json_components": "pass",
+            "fixture_oracle": "fail",
+            "audit_readiness": "pass",
+            "all_mandatory_toy_rules": "pass",
+            "calibre_drc": "deferred",
+            "calibre_lvs": "deferred",
+            "production_downstream_open_syntax": "deferred",
+            "virtuoso_dry_run": "deferred",
+            "virtuoso_readback": "deferred"
+          },
+          "fixture_parts": {
+            "expected/layout.json": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "expected/output.cdl": {
+              "coverage": "degraded",
+              "details": {
+                "actual": {
+                  "axis": "fins_per_finger",
+                  "unit": "count",
+                  "value": "6"
+                },
+                "expected": {
+                  "axis": "fins_per_finger",
+                  "unit": "count",
+                  "value": "5"
+                },
+                "field": "INV_M1_SYNTH/MN0/parameters/NFIN"
+              },
+              "evidence_refs": [
+                "expected/output.cdl:3:23"
+              ],
+              "location": "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/wrong-cdl/output.cdl:2:23",
+              "reason": "CDL field INV_M1_SYNTH/MN0/parameters/NFIN differs",
+              "status": "fail"
+            },
+            "expected/output.gds": {
+              "coverage": "complete",
+              "status": "pass"
+            },
+            "oracle.json": {
+              "coverage": "complete",
+              "status": "pass"
+            }
+          },
+          "failure_locations": {
+            "cdl_semantics": [
+              "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/wrong-cdl/output.cdl:2:23"
+            ],
+            "fixture_oracle": [
+              "outputs/w029-demo/ed20f4c3499b3d7b5dea1f81afe0fc5ab23ef0fd8bddb9cf50e7cb0c77f78ee6/wrong-cdl/output.cdl:2:23"
+            ]
+          }
+        }
+      },
+      "repository_unchanged": true
+    }
+  }
+}

@@ -1,0 +1,88 @@
+[
+  {
+    "manifest": "outputs/w029-demo/1418526fadc218443c3f70cb210a6347cdce8bac264bbafe2cba260539ac4894/normal/manifest.json",
+    "marker_sha256": "fcad687d7bf008d35c62df405af32753b357ff6d2adb475cafba9a58a2beec8b",
+    "run_record": {
+      "digest": "476dc02bfb24aa8d301a9809728528e3686154f1734b0771c7fc4d44941db095",
+      "kind": "run_record",
+      "run_id": "w029-demo"
+    },
+    "snapshot": {
+      "digest": "1418526fadc218443c3f70cb210a6347cdce8bac264bbafe2cba260539ac4894",
+      "kind": "snapshot",
+      "run_id": "w029-demo"
+    },
+    "files": {
+      "gds": {
+        "size": 2678,
+        "sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7"
+      },
+      "cdl": {
+        "size": 162,
+        "sha256": "54bc42aacba5173ca0b5cf2f0afe414f08978184d9e2220cd7422dc91881d7de"
+      },
+      "json": {
+        "size": 546087,
+        "sha256": "f860e4e929146452f1158c0aa0115311cc26915d6d2c1b7bd0051a3976187ed8"
+      }
+    },
+    "golden_matching_gds_rectangles": 40,
+    "m1_end": [
+      32,
+      48,
+      45,
+      58
+    ],
+    "m1_end_area_dbu2": 130,
+    "cdl": {
+      "line": 2,
+      "field": "MN0.NFIN",
+      "actual": "5",
+      "json_current": "5",
+      "fixture": "5"
+    }
+  },
+  {
+    "manifest": "outputs/w029-demo/1418526fadc218443c3f70cb210a6347cdce8bac264bbafe2cba260539ac4894/wrong-cdl/manifest.json",
+    "marker_sha256": "4de0d73ff4a6ae1529ad8d2e787634ab39dd3bb775310494d5ab64a20585a8d1",
+    "run_record": {
+      "digest": "476dc02bfb24aa8d301a9809728528e3686154f1734b0771c7fc4d44941db095",
+      "kind": "run_record",
+      "run_id": "w029-demo"
+    },
+    "snapshot": {
+      "digest": "1418526fadc218443c3f70cb210a6347cdce8bac264bbafe2cba260539ac4894",
+      "kind": "snapshot",
+      "run_id": "w029-demo"
+    },
+    "files": {
+      "gds": {
+        "size": 2678,
+        "sha256": "a28379715759a864ee06571fa036c4f80adea5dac476ac8037138e4abafed9d7"
+      },
+      "cdl": {
+        "size": 162,
+        "sha256": "ac5e972e3051bc7a169a5b924fb3d764aefb34b698819f5ddb9a72f81a356cab"
+      },
+      "json": {
+        "size": 546087,
+        "sha256": "f860e4e929146452f1158c0aa0115311cc26915d6d2c1b7bd0051a3976187ed8"
+      }
+    },
+    "golden_matching_gds_rectangles": 40,
+    "m1_end": [
+      32,
+      48,
+      45,
+      58
+    ],
+    "m1_end_area_dbu2": 130,
+    "cdl": {
+      "line": 2,
+      "field": "MN0.NFIN",
+      "actual": "6",
+      "json_current": "5",
+      "fixture": "5"
+    }
+  }
+]
