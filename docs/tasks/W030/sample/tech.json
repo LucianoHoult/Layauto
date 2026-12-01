@@ -1,0 +1,54 @@
+{
+  "schema_version": "w004-tech-bundle/2",
+  "profile_id": "synthetic_static_fin_context_no_change_v2",
+  "classification": "synthetic",
+  "production_technology": null,
+  "owners": {
+    "drawn": {
+      "path": "tech/drawn.json",
+      "keys": [
+        "layers"
+      ]
+    },
+    "derived": {
+      "path": "tech/derived.json",
+      "keys": [
+        "derived_registry"
+      ]
+    },
+    "physical": {
+      "path": "tech/physical.json",
+      "keys": [
+        "fin_count_profile",
+        "models",
+        "device_extraction_contract",
+        "body_context_profile",
+        "operators",
+        "capabilities",
+        "required_operator_refs"
+      ]
+    },
+    "formats": {
+      "path": "tech/formats.json",
+      "keys": [
+        "geometry_capability",
+        "unit_scale_contract",
+        "cdl_dialect",
+        "limits"
+      ]
+    },
+    "coordinate": {
+      "path": "tech/layer-discretization.yaml",
+      "keys": [
+        "coordinate_projection"
+      ]
+    },
+    "rules": {
+      "path": "tech/rules.json",
+      "keys": [
+        "rules",
+        "mandatory_rule_policy"
+      ]
+    }
+  }
+}
