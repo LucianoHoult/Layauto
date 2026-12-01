@@ -4,7 +4,7 @@
 
 ## 当前节点
 
-**[W029 正在补修 PM-01](tasks/W029-artifact-readback-validation.md#pm01)。** 同一份 JSON 中对调两个源极所指的物理分量，快照检查能定位错误，独立样本检查却仍报通过。补修与定向复核使用原分支 `codex/w029-artifact-readback-validation`。
+**[W029 合并前验收通过](tasks/W029-artifact-readback-validation.md#pm2-receipt)。** PM-01 已关闭，等待 main 集成及组合复验。
 
 **[W028 已验收并合入 main](tasks/W028-core-artifact-export.md#pm2-integration)。** 合并版已读回 CUT 样本的三份实际文件并核对清单，失败关闭和写入中断的行为已验证。
 

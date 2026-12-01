@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为执行中，待 [PM-01 局部补修](#pm01)。** W028 已在 [main 合并版完成组合验证](W028-core-artifact-export.md#pm2-integration)。执行分支为 `codex/w029-artifact-readback-validation`。 目标是让调用者能回答“清单里的文件拿得到吗，实际文件忠于哪一版，哪些检查真正做过”。范围为当前 synthetic 单 cell 的成功无修改路径。正式报告和 terminal 在验证结果之后接入。[W028 文件与清单](W028-core-artifact-export.md) · [架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.5 验证模型](../architecture.md#105-validation-model)
+**阶段为已验收，已通过 [PM 合并前复验](#pm2-receipt)，等待 main 集成。** W028 已在 [main 合并版完成组合验证](W028-core-artifact-export.md#pm2-integration)。执行分支为 `codex/w029-artifact-readback-validation`。 目标是让调用者能回答“清单里的文件拿得到吗，实际文件忠于哪一版，哪些检查真正做过”。范围为当前 synthetic 单 cell 的成功无修改路径。正式报告和 terminal 在验证结果之后接入。[W028 文件与清单](W028-core-artifact-export.md) · [架构 §2.7](../architecture.md#27-stage-6artifact-export-与-validation) · [§10.5 验证模型](../architecture.md#105-validation-model)
 
 | 验收项 | 可观察结果 |
 | --- | --- |
@@ -78,3 +78,13 @@ python -m mypy
 ```
 
 新增及受影响测试共 **22 项通过**。fixture 策略组 14 项（7 项新增）耗时 93.56 秒，公开读回组合 8 项耗时 230.33 秒。严格类型检查 133 个源文件通过。六次公开入口取证含建样、关闭、导出和验证，耗时 150.83 秒。独立复核提交为 `7d06d5503395c93452e79ad46d2d16f0246165bc`，实测证据提交为 `a0bea5b4b1d1d488dd48d2487276bba12e7c6399`。本次沿用原交付的打包配置、安装入口和上游导出证据，双解释器全量保留在 Stage 6 集成节点。PM-01 补修交 PM 重新验收。
+
+<a id="pm2-receipt"></a>
+
+## PM2　补修复验及合并前接收
+
+PM 在交付提交 `db17ca6a22306ca8be51769d10edf71d90211aff` 上，以 CPython 3.12.14 从临时站点重跑[原四组探针](W029/pm_terminal_components.py)。同一个第 0 版快照中，正常样本六项本地通过、五项延期，汇总为 `requires_review`。只换两个源极的分量时，独立样本比较定位到端子 2 的 `component_refs/0`。把节点和分量一起换时，比较定位到该端子的 `node_refs/0`。两例均由 JSON 快照检查和独立 fixture 检查分别报错，整包 `reject`；其余四项本地检查通过。单独移走 GDS 时，GDS 回读及其 fixture 比较报 `error`，三项独立 fixture 对照仍通过。仓库观测前后一致。[PM 本次实测](W029/pm02-receipt.json)
+
+PM 另用 `ValidationResult.from_bytes` 解读执行方的两份完整错接记录，逐件核对 11 项结果及 MN0.S、MP0.S 的预期与实读区域、分量和成员关系。独立 reviewer 的同网同分量漏极反例在相同产品树上成立。产品、测试和构建配置均与受测提交 `012864b4e468a40d4766a18ee4186a3d64affc4d` 相同。补修的 22 项定向检查及 133 文件 typing 采信该受测版，原交付证据按所覆盖且未变的范围采信。[执行证据](W029/pm01-fix/results.json) · [独立复核](W029/pm01-review/review.md)
+
+**PM-01 关闭，A1–A5 通过合并前验收。** 合并版将组合运行 W028 导出、W029 回读和验证结果解码，双解释器全量在 Stage 6 阶段验收时执行。范围为当前 synthetic 单 cell 无修改流程。
