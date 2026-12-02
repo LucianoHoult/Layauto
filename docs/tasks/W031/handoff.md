@@ -1,6 +1,13 @@
 # W031 交 PM 验收
 
-执行分支为 `codex/w031-stage6-terminal-publication`，起点为 `f3aa67a`。实施前的证据表与独立复核在 `20b61e6`。产品实现为 `54bfa82`，typing 与安装冒烟使用 `067371f`，补全竞争与响应丢失的定向测试后版本为 `f86b8411b16319444449f75e8e752834d63f4dd9`。三个提交的 `layauto_v2` Git tree 均为 `cea35ce6967fa75aa8e306457f8d4f2b9d6dca21`。[正常与失败依据](plan.md) · [实施前复核](plan-review.md)
+执行分支为 `codex/w031-stage6-terminal-publication`，起点为 `f3aa67a`。方案通过后实施，工程收据记录了各自运行时的本地提交。GitHub 的邮箱隐私保护要求发布使用 noreply 地址。下表各行已用 Git 核对，两个提交的整棵目录树相同。运行产品的 Git tree 为 `cea35ce6967fa75aa8e306457f8d4f2b9d6dca21`。[正常与失败依据](plan.md) · [实施前复核](plan-review.md)
+
+| 用途 | 工程收据中的本地提交 | 原分支可取的提交 | 相同的完整 Git tree |
+| --- | --- | --- | --- |
+| 实施前方案与签核 | `20b61e6` | `5eb5046` | `91b1545620c4862a869a0c34c89871b65662bcc6` |
+| 九案与独立读者的产品 | `54bfa82` | `0b39103` | `39d97b1b7ac9d6c51946620c3e977f9c9754b214` |
+| typing、wheel 和受影响合同 | `067371f` | `7de3ec3` | `21c90751849b78c71f3daa37aedf0e64423e3f4e` |
+| 最终 14 项发布合同 | `f86b841` | `e7264c2` | `ea9c9b050efc2b1cdaa73e8978a2b7891e1d9e66` |
 
 调用方保留 `FinalizePipelineRequest.from_closed(...)` 生成的请求。用 `pipeline.finalize_pipeline(repository, request)` 发布，再用 `repository.read_terminal(run_id)` 找到终态。沿其内容引用调用 `repository.read(ref)` 即可取得关闭记录、运行记录、快照、清单、验证、报告回执和失败原因。清单及回执保留文件 URI、长度和 SHA-256；验证的 `policy_ref` 指向已捕获策略。W006 输入失败继续使用原入口及原 wire。[公开调用示例](../../../README.md#publish-and-read-a-terminal-result)
 
@@ -44,7 +51,7 @@ python -B -m mypy
 ```sh
 release=$(mktemp -d)
 mkdir "$release/src"
-git archive 067371f | tar -x -C "$release/src"
+git archive 7de3ec3 | tar -x -C "$release/src"
 python -m build "$release/src" --outdir "$release/dist"
 python -m venv "$release/venv"
 "$release/venv/bin/python" -m pip install "$release"/dist/*.whl gdstk pytest
