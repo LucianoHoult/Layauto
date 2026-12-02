@@ -1,0 +1,21 @@
+Source and scope
+Product commit 8775dd899e02bc644442f41b3550150e96802466
+Tree 7a4b924fac91ddd54878c5f28030dcc8cd4791be
+Linux, CPython 3.12.14
+pytest 9.2.0, mypy 2.4.1, build 1.6.1, gdstk 1.0.2,
+numpy 2.5.5, PyYAML 6.0.4, types-PyYAML 6.0.12.20261122, matplotlib 3.11.2.
+The checked-out runtime, checked-in tests, fixture, example and pyproject.toml
+match this commit. The 45 existing tests listed in affected.txt exercise the
+W028 publisher, W029 bindings/readbacks, dependency boundaries and existing
+analysis reporting. The IR-01 changes affect the new W030 paths only.
+
+W030 reporting contract test (checkout root, after the REAL8 representation repair)
+$ python -B -m pytest -p no:cacheprovider tests/contracts/test_w030_reporting.py -q
+..........                                                               [100%]
+10 passed in 109.97s (0:01:49)
+
+Repository strict typing and environment check (checkout root, product commit)
+$ python -m mypy --cache-dir /workspace/work/w030-mypy-final
+Success: no issues found in 138 source files
+$ python -m pip check
+No broken requirements found.

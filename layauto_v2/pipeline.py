@@ -25,7 +25,8 @@ from layauto_v2.tooling import FixtureCapture
 if TYPE_CHECKING:
     from layauto_v2.constraints.drc_context import ConstraintContext
     from layauto_v2.normalization.stage2 import Stage2Facts
-    from layauto_v2.validation.result import ValidationResult
+    from layauto_v2.reporting.result import ReportingResult
+    from layauto_v2.validation.result import ValidationFailure, ValidationResult
 
 PrecontextResult: TypeAlias = InputsReady | PipelineResult | PublicationUnavailable
 
@@ -448,3 +449,25 @@ def validate_core_artifacts(repository: PublicationRepository, run_id: str, mani
     from layauto_v2.validation.self_consistency import validate_core_artifacts as validate
 
     return validate(repository, run_id, manifest_uri)
+
+
+def report_success(repository: PublicationRepository, run_id: str, manifest_uri: str,
+                   validation: ValidationResult, report_attempt_id: str) -> ReportingResult:
+    """Write both configured reports for an eligible run with completed, non-rejecting checks."""
+    from layauto_v2.reporting.binding import write_reports
+
+    return write_reports(repository, run_id, manifest_uri, validation, None, report_attempt_id)
+
+
+def report_failure(repository: PublicationRepository, run_id: str, manifest_uri: str,
+                   validation: ValidationResult, stage_failure: ValidationFailure,
+                   report_attempt_id: str) -> ReportingResult:
+    """Write both reports for a W029 rejection, preserving the original validation failure."""
+    from layauto_v2.reporting import ReportingPrerequisiteError
+    from layauto_v2.reporting.binding import write_reports
+    from layauto_v2.validation.result import ValidationFailure
+
+    if not isinstance(stage_failure, ValidationFailure):
+        raise ReportingPrerequisiteError('MissingValidationFailure', '/validation/stage_failure',
+                                        'the failure entry requires the original W029 StageFailure')
+    return write_reports(repository, run_id, manifest_uri, validation, stage_failure, report_attempt_id)

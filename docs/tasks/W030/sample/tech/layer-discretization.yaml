@@ -1,0 +1,145 @@
+coordinate_projection:
+  classification: synthetic
+  frame_origin_nm:
+  - 0
+  - 0
+  id: layauto-layer-discretization/1
+  layers:
+    BODY_N:
+      projection: 2d_cells
+      x_edges:
+        cells: 8
+        offset_dbu: 0
+        pitch_dbu: 20
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+    BODY_P:
+      projection: 2d_cells
+      x_edges:
+        cells: 8
+        offset_dbu: 0
+        pitch_dbu: 20
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+    BOUNDARY:
+      projection: none
+    BTAP_N:
+      projection: 2d_cells
+      x_edges:
+        cells: 8
+        offset_dbu: 0
+        pitch_dbu: 20
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+    BTAP_P:
+      projection: 2d_cells
+      x_edges:
+        cells: 8
+        offset_dbu: 0
+        pitch_dbu: 20
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+    CONTACT:
+      projection: 2d_cells
+      x_edges:
+        cells: 8
+        offset_dbu: 0
+        pitch_dbu: 20
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+    CUT:
+      projection: 2d_cells
+      x_edges:
+        cells: 8
+        offset_dbu: 0
+        pitch_dbu: 20
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+    FIN:
+      first_centre:
+        basis: lower_edge_plus_half_width
+        lower_edge_nm_ref: physical#/fin_count_profile/fin_lower_edge_offset_nm
+        width_nm_ref: physical#/fin_count_profile/fin_width_nm
+      index_axis: y
+      index_range_inclusive:
+      - 0
+      - 17
+      pitch_nm_ref: physical#/fin_count_profile/fin_pitch_nm
+      projection: 1d_track
+    GCONTACT:
+      projection: 2d_cells
+      x_edges:
+        cells: 8
+        offset_dbu: 0
+        pitch_dbu: 20
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+    LI:
+      projection: 2d_cells
+      x_edges:
+        cells: 1
+        offset_dbu: 0
+        pitch_dbu: 160
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+    M1:
+      projection: 2d_cells
+      x_edges:
+        cells: 10
+        offset_dbu: 0
+        pitch_dbu: 16
+      y_edges:
+        cells: 10
+        offset_dbu: 0
+        pitch_dbu: 20
+    MARKER:
+      projection: none
+    OD:
+      projection: 2d_cells
+      x_edges:
+        cells: 8
+        offset_dbu: 0
+        pitch_dbu: 20
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+    POLY:
+      first_centre:
+        basis: lower_edge_plus_half_width
+        lower_edge_nm: 58
+        width_nm: 4
+      index_axis: x
+      index_range_inclusive:
+      - -3
+      - 2
+      pitch_nm: 9
+      projection: 1d_track
+    VIA0:
+      projection: 2d_cells
+      x_edges:
+        cells: 8
+        offset_dbu: 0
+        pitch_dbu: 20
+      y_edges:
+        cells: 20
+        offset_dbu: 0
+        pitch_dbu: 10
+  units_ref: formats#/unit_scale_contract
+schema_version: w004-tech-owner/2
