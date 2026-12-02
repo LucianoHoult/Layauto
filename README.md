@@ -366,6 +366,45 @@ failed path and any readable sibling, and preserves the upstream validation
 disposition and original failure. Terminal publication belongs to the
 following Stage 6 step. [W030 reports and reproduction commands](docs/tasks/W030/handoff.md)
 
+## Publish and read a terminal result
+
+Keep the finalization request alongside its idempotency key. Pass the manifest,
+validation and reporting receipt produced by the preceding steps.
+
+```python
+from layauto_v2.domain.publication import FinalizePipelineRequest, Stage6PipelineResult
+from layauto_v2.pipeline import finalize_pipeline
+
+run_id = request.run_id
+final = FinalizePipelineRequest.from_closed(
+    repository.load_attempt(run_id), idempotency_key="finish-001",
+    manifest=manifest, validation=validation, reporting=receipt,
+)
+published = finalize_pipeline(repository, final)
+if isinstance(published, Stage6PipelineResult):
+    result = repository.read_terminal(run_id)
+    assert isinstance(result, Stage6PipelineResult) and result.ref == published.ref
+    print(result.lifecycle_status, result.deployment_disposition)
+    if result.validation_ref is not None:
+        print(repository.read(result.validation_ref))
+    for ref in result.failure_refs:
+        print(repository.read(ref))
+```
+
+A failed Stage 4/5 closure supplies its own failure evidence. Use
+`from_closed(attempt, idempotency_key=...)` for that path. For a failed core
+export, also pass the caught `export_error=exc`. All three paths use the same
+publisher and reader. A `PublicationUnavailable` includes the observed attempt
+when storage allows it. Retry the original request in the same repository.
+
+The result records whether the snapshot was current when the run ended. Use
+`read_terminal(run_id, require_current=True)` to check the live lineage head
+at read time. A superseded snapshot raises `RepositoryConflict` with
+`code="HeadConflict"`; ordinary reads keep resolving the published version.
+The synthetic policy yields `requires_review` or `reject`. The repository
+provides atomic visibility within one process.
+[W031 task, samples and checks](docs/tasks/W031-stage6-terminal-publication.md)
+
 ## Semantic normalization component
 
 W007 consumes already captured W005 evidence. It produces an immutable source

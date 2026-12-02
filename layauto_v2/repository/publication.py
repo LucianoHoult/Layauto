@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from dataclasses import dataclass, replace
 from threading import RLock
-from typing import Literal, cast
+from typing import Literal, TypeVar, cast
 
 from layauto_v2.domain.codec import FrozenMap, digest
 from layauto_v2.domain.evidence import EvidenceRecord, SourceRef
@@ -23,11 +23,15 @@ from layauto_v2.domain.publication import (
     RunRecordFreezeFailureClosure, RunRequest, StageFailure, ToolRunResult,
     WithRunRecordClosure, exception_causes, safe_exception_message,
     safe_exception_type, STAGE5_VERSION, AuditBinding, FailureCategory, PreparedStage5, Stage5Request,
-    Stage5RecordClosure, Stage5FreezeFailureClosure, Stage5RunRecord,
+    Stage5RecordClosure, Stage5FreezeFailureClosure, Stage5RunRecord, PlanningAudit, RuleAudit,
+    STAGE6_VERSION, FinalizePipelineRequest, Stage6PipelineResult,
 )
 from layauto_v2.domain.publication_codec import (
     content_ref, decode_record, encode_record, record_digest,
 )
+
+
+_Record = TypeVar('_Record')
 
 
 class RepositoryConflict(Exception):
@@ -215,15 +219,24 @@ class PublicationRepository:
             return InputsReady(run_id, attempt, checkpoint.ref, checkpoint.tool_ref,
                                checkpoint.parse_ref, checkpoint.evidence_refs, checkpoint.ready_value)
 
-    def read_terminal(self, run_id: str) -> PipelineResult | None:
+    def read_terminal(self, run_id: str, *, require_current: bool = False) -> PipelineResult | None:
+        """Read the terminal pointer and optionally check its snapshot against the live lineage."""
         with self._lock:
             root = self._root
             attempt = self._attempt(root, run_id)
             if attempt.terminal_ref is None:
                 return None
             result = self._read(root, attempt.terminal_ref)
-            if not isinstance(result, PipelineResult):
-                raise RepositoryConflict('RefConflict', 'terminal pointer references a different kind')
+            if not isinstance(result, PipelineResult) or result.run_id != run_id:
+                raise RepositoryConflict('RefConflict', 'terminal pointer references a different kind or run')
+            if require_current:
+                if not isinstance(result, Stage6PipelineResult) or result.lineage_id != attempt.request.lineage_id:
+                    raise RepositoryConflict('HeadConflict', f'{run_id}: terminal result has no bound lineage snapshot')
+                ref = dict(root.heads).get(result.lineage_id)
+                head = self._read(root, ref) if ref is not None else None
+                if (not isinstance(head, StateHead) or head.lineage_id != result.lineage_id
+                        or head.snapshot_ref != result.final_snapshot_ref):
+                    raise RepositoryConflict('HeadConflict', f'{run_id}: terminal snapshot is not the current lineage snapshot')
             return result
 
     def snapshot(self) -> RepositorySnapshot:
@@ -657,4 +670,140 @@ class PublicationRepository:
             entry = _Replay(request.operation_kind, request.run_id, request.idempotency_key,
                             request_digest, result_ref)
             self._commit(root, contents, updated, entry, 'finalize')
+            return result
+
+    @classmethod
+    def _typed_record(cls, root: _Root, ref: ContentRef, expected: type[_Record]) -> _Record:
+        record = cls._read(root, ref)
+        if not isinstance(record, expected):
+            raise RepositoryConflict('RefConflict', f'{ref.id}: expected {expected.__name__}')
+        return record
+
+    @classmethod
+    def _terminal_replay(cls, root: _Root, request: FinalizePipelineRequest) -> Stage6PipelineResult | None:
+        if type(request) is not FinalizePipelineRequest:
+            raise RepositoryConflict('RequestConflict', 'finalize_pipeline requires a frozen terminal request')
+        replay = cls._replay(root, 'finalize_pipeline', request.run_id, request.idempotency_key, request.digest)
+        if replay is not None and not isinstance(replay, Stage6PipelineResult):
+            raise RepositoryConflict('RefConflict', 'invalid Stage 6 terminal receipt')
+        return replay
+
+    def replay_terminal(self, request: FinalizePipelineRequest) -> Stage6PipelineResult | None:
+        """Recover the exact winning request, including after response loss."""
+        with self._lock:
+            return self._terminal_replay(self._root, request)
+
+    @classmethod
+    def _terminal_base(cls, root: _Root, request: FinalizePipelineRequest) -> tuple[
+            RunAttempt, AuditBinding, BaselineSnapshot, FrozenMap]:
+        attempt = cls._attempt(root, request.run_id)
+        if attempt.phase != 'stage5_closed':
+            raise RepositoryConflict('TransitionConflict', f'{request.run_id}: expected stage5_closed, found {attempt.phase}')
+        if attempt.revision != request.expected_revision:
+            raise RepositoryConflict('RevisionConflict', 'terminalization differs from the expected attempt revision')
+        if attempt.request.requested_mode != 'dummy_fixture' or attempt.request.execution_mode != 'whole_intent':
+            raise RepositoryConflict('ModeConflict', 'unsupported terminal acquisition/execution mode')
+        if (attempt.run_id != request.run_id or attempt.request.lineage_id != request.lineage_id
+                or attempt.closure_ref != request.closure_ref):
+            raise RepositoryConflict('BindingConflict', 'terminal run, lineage or closure_ref differs from the closed attempt')
+        assert attempt.context_ref is not None
+        context = cls._typed_record(root, attempt.context_ref, SealedContext)
+        head = cls._typed_record(root, context.head_ref, StateHead)
+        if (context.checkpoint_ref != attempt.checkpoint_ref or head.lineage_id != request.lineage_id
+                or head.target_ref != context.target_ref or head.eco_commits):
+            raise RepositoryConflict('BindingConflict', f'{context.head_ref.id}: inconsistent frozen context or ECO chain')
+        binding = AuditBinding(attempt.context_ref, context.target_ref, context.head_ref, head.snapshot_ref)
+        snapshot = cls._typed_record(root, head.snapshot_ref, BaselineSnapshot)
+        checkpoint = cls._typed_record(root, context.checkpoint_ref, InputCheckpoint)
+        inputs = checkpoint.ready_value
+        if (checkpoint.outcome != 'inputs_ready' or inputs is None
+                or digest(snapshot.binding) != context.binding_digest or digest(inputs) != snapshot.binding['value_digest']):
+            raise RepositoryConflict('BindingConflict', f'{context.checkpoint_ref.id}: inconsistent frozen input binding')
+        return attempt, binding, snapshot, inputs
+
+    @classmethod
+    def _terminal_closure(cls, root: _Root, closure_ref: ContentRef, binding: AuditBinding) -> tuple[
+            Stage5RunRecord | None, ContentRef | None, tuple[ContentRef, ...]]:
+        closure = cls._read(root, closure_ref)
+        record: Stage5RunRecord | None = None
+        record_ref: ContentRef | None = None
+        failures: tuple[ContentRef, ...]
+        if isinstance(closure, Stage5RecordClosure):
+            record_ref = closure.run_record_ref
+            record = cls._typed_record(root, record_ref, Stage5RunRecord)
+            if record.binding != binding:
+                raise RepositoryConflict('BindingConflict', f'{record_ref.id}: RunRecord binds another sealed layout')
+            audits = (record.planning_ref,) + (() if record.rule_ref is None else (record.rule_ref,))
+            failures = () if record.failure_ref is None else (record.failure_ref,)
+        elif isinstance(closure, Stage5FreezeFailureClosure):
+            audits = closure.completed
+            original = () if closure.original_failure_ref is None else (closure.original_failure_ref,)
+            failures = original + (closure.freeze_failure_ref,)
+        else:
+            raise RepositoryConflict('RefConflict', f'{closure_ref.id}: expected a Stage 5 closure')
+        for ref in audits:
+            audit = cls._read(root, ref)
+            if not isinstance(audit, (PlanningAudit, RuleAudit)) or audit.binding != binding:
+                raise RepositoryConflict('BindingConflict', f'{ref.id}: audit refers to another sealed layout')
+        for ref in failures:
+            failure = cls._typed_record(root, ref, StageFailure)
+            if failure.completed != audits:
+                raise RepositoryConflict('BindingConflict', f'{ref.id}: failure refers to different completed audits')
+        return record, record_ref, failures
+
+    def finalize_pipeline(self, request: FinalizePipelineRequest) -> Stage6PipelineResult:
+        """Publish a closed run's immutable terminal evidence and replay receipt in one root switch."""
+        from layauto_v2.domain.terminal import TerminalBindingError, bind_stage6
+
+        with self._lock:
+            root = self._root
+            replay = self._terminal_replay(root, request)
+            if replay is not None:
+                return replay
+            attempt, binding, snapshot, inputs = self._terminal_base(root, request)
+            record, record_ref, failures = self._terminal_closure(root, request.closure_ref, binding)
+            contents = dict(root.contents)
+            policy_ref = None
+            manifest_ref = validation_ref = reporting_ref = None
+            disposition: Literal['requires_review', 'reject'] = 'reject'
+            if failures:
+                if request.manifest_bytes is not None or request.export_failure is not None:
+                    raise RepositoryConflict('BindingConflict', 'Stage 6 material cannot follow a failed Stage 5 closure')
+            elif record is None or record_ref is None or record.status != 'no_change':
+                raise RepositoryConflict('BindingConflict', 'Stage 6 requires a no_change RunRecord')
+            elif request.export_failure is not None:
+                failure = request.export_failure
+                if (failure.run_id != request.run_id or failure.closure_ref != request.closure_ref
+                        or failure.run_record_ref != record_ref or failure.final_snapshot_ref != binding.snapshot_ref):
+                    raise RepositoryConflict('BindingConflict', 'export_failure refers to another run, closure, record or snapshot')
+                failures = (self._put(contents, failure),)
+            elif request.manifest_bytes is None:
+                raise RepositoryConflict('BindingConflict', 'no_change requires complete Stage 6 receipts or an export failure')
+            else:
+                try:
+                    manifest, validation, reporting = bind_stage6(request, record_ref, record, inputs, snapshot)
+                except TerminalBindingError as exc:
+                    raise RepositoryConflict('BindingConflict', str(exc)) from exc
+                manifest_ref = self._put(contents, manifest)
+                validation_ref = self._put(contents, validation)
+                reporting_ref = self._put(contents, reporting)
+                failures = tuple(self._put(contents, cause) for cause in (validation.stage_failure, reporting.stage_failure)
+                                 if cause is not None)
+                if reporting.disposition not in ('requires_review', 'reject'):
+                    raise RepositoryConflict('BindingConflict', 'unsupported deployment disposition')
+                disposition = reporting.disposition
+                policy_ref = validation.policy_ref
+
+            head_status: Literal['current', 'superseded'] = (
+                'current' if dict(root.heads).get(request.lineage_id) == binding.head_ref else 'superseded')
+            result = Stage6PipelineResult(
+                request.run_id, request.closure_ref, deployment_disposition=disposition,
+                lineage_id=request.lineage_id, head_status_at_finalization=head_status,
+                final_snapshot_ref=binding.snapshot_ref, run_record_ref=record_ref, policy_ref=policy_ref,
+                manifest_ref=manifest_ref, validation_ref=validation_ref, reporting_ref=reporting_ref, failure_refs=failures)
+            result_ref = self._put(contents, result)
+            updated = replace(attempt, revision=attempt.revision + 1, phase='terminal',
+                              terminal_ref=result_ref, schema_version=STAGE6_VERSION)
+            entry = _Replay('finalize_pipeline', request.run_id, request.idempotency_key, request.digest, result_ref)
+            self._commit(root, contents, updated, entry, 'finalize_pipeline')
             return result

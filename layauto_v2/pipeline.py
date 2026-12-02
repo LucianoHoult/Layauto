@@ -1,4 +1,4 @@
-"""Orchestrate input capture, baseline publication, Stage 4/5 closure and core export."""
+"""Orchestrate input capture through Stage 6 terminal publication."""
 from __future__ import annotations
 
 import posixpath
@@ -11,10 +11,10 @@ from layauto_v2.domain.artifacts import ArtifactManifest, ExportError
 from layauto_v2.domain.codec import FrozenMap, digest
 from layauto_v2.domain.evidence import EvidenceRecord, SourceFile, SourceRef
 from layauto_v2.domain.publication import (
-    AcquisitionEvent, AuditBinding, AuditIssue, BaselineSnapshot, BaselineTarget, ContentRef, EvidenceAudit, InitializationEvent,
+    AcquisitionEvent, AuditBinding, AuditIssue, BaselineSnapshot, BaselineTarget, ContentRef, EvidenceAudit, FinalizePipelineRequest, InitializationEvent,
     InputCheckpoint, InputsReady, ParseAudit, PipelineResult, PublicationUnavailable,
     PlanningAudit, PreparedStage5, RuleAudit, RunAttempt, RunRequest, SealedContext, Stage2Request,
-    Stage5FreezeFailureClosure, Stage5RecordClosure, Stage5Request, StageFailure, StateHead, ToolRunResult, exception_causes,
+    Stage5FreezeFailureClosure, Stage5RecordClosure, Stage5Request, Stage6PipelineResult, StageFailure, StateHead, ToolRunResult, exception_causes,
     safe_exception_message, safe_exception_type,
 )
 from layauto_v2.domain.results import ParseResult
@@ -439,6 +439,7 @@ def export_core_artifacts(repository: PublicationRepository, run_id: str,
         return export_snapshot(closed.site_parent, export_attempt_id, closed.snapshot, record,
                                closed.closure_ref, closed.record_ref, closed.inputs, lifecycle[0])
     except ExportError as exc:
+        exc.closure_ref = closed.closure_ref
         exc.run_record_ref = closed.record_ref
         exc.final_snapshot_ref = record.final_snapshot_ref
         raise
@@ -471,3 +472,30 @@ def report_failure(repository: PublicationRepository, run_id: str, manifest_uri:
         raise ReportingPrerequisiteError('MissingValidationFailure', '/validation/stage_failure',
                                         'the failure entry requires the original W029 StageFailure')
     return write_reports(repository, run_id, manifest_uri, validation, stage_failure, report_attempt_id)
+
+
+def finalize_pipeline(repository: PublicationRepository, request: FinalizePipelineRequest
+                      ) -> Stage6PipelineResult | PublicationUnavailable:
+    """Publish frozen outcomes. Retain the same request to recover its result on retry."""
+    try:
+        return repository.finalize_pipeline(request)
+    except RepositoryConflict:
+        raise
+    except Exception as exc:
+        # A reply can be lost after the switch. Only this request's replay
+        # confirms success, even when a competing writer has since finished.
+        try:
+            replay = repository.replay_terminal(request)
+            if replay is not None:
+                return replay
+        except RepositoryConflict:
+            raise
+        except Exception:
+            pass
+        attempt = None
+        try:
+            attempt = repository.load_attempt(request.run_id)
+        except Exception:
+            pass
+        return PublicationUnavailable(request.run_id, 'finalize_pipeline', safe_exception_message(exc),
+                                      exception_causes(exc), attempt)
