@@ -1,0 +1,87 @@
+{
+  "run_id": "w031-report-failure",
+  "terminal": "pipeline_result:w031-report-failure:ef7d9135f5d8f99cf9335f99e44ecbf71bf018db45c2840187ab671aa040a02a",
+  "lifecycle_status": "terminal",
+  "deployment_disposition": "reject",
+  "closure": "closure:w031-report-failure:0f26f31cbec94f85fc407867b721e6fa082efdd84866d33211d03a1eca48a9d2",
+  "closure_kind": "with_run_record",
+  "head_status": "current",
+  "run_record": {
+    "ref": "run_record:w031-report-failure:ad811f576b0988a8b6a9f23d96607e7304aa1232e47426c9d7dcc52efd0d8407",
+    "status": "no_change"
+  },
+  "snapshot": {
+    "ref": "snapshot:w031-normal:defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c",
+    "version": 0
+  },
+  "eco_commits": [],
+  "audits": [
+    "planning_audit:w031-report-failure:27a2f9511b210d6665b3be5ece6508da958793ef81fdeb66297ba9a37ea7865f",
+    "rule_audit:w031-report-failure:1ccc81eff6b51e1f46798ff2c9c546582c61ef005cb23ac814925cf3c1517d86"
+  ],
+  "failures": [
+    {
+      "ref": "stage_failure:w031-report-failure:1af957d072f0691861b289f4a290c4aa45400515dc527776cdaea508ee21e26b",
+      "stage": "6.reporting",
+      "code": "REQUIRED_REPORT_WRITE_FAILED",
+      "reason": "machine_report: final path occupied by a different or mutable object",
+      "locations": [
+        "outputs/w031-report-failure/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/reports/63201baf687fba8111ba76586aaa92ac44b97ed8bb581f67beef1ad836d5bbbf/first/report.json"
+      ],
+      "completed": [
+        "run_record:w031-report-failure:ad811f576b0988a8b6a9f23d96607e7304aa1232e47426c9d7dcc52efd0d8407",
+        "snapshot:w031-normal:defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c",
+        "outputs/w031-report-failure/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/manifest.json@sha256:4790af6d419affdb1627be900984ff1bfc8abd00f4c502ca42eda380240b850a",
+        "ValidationResult@sha256:63201baf687fba8111ba76586aaa92ac44b97ed8bb581f67beef1ad836d5bbbf",
+        "outputs/w031-report-failure/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/reports/63201baf687fba8111ba76586aaa92ac44b97ed8bb581f67beef1ad836d5bbbf/first/report.md@sha256:362b0a304ff6e29368fb6b70ff13dba954f0b04114d82bdb4177ecb0eb29789e"
+      ]
+    }
+  ],
+  "policy": {
+    "uri": "validation_policy.json",
+    "sha256": "eb72ecf8a5b5c2e9796d6195cb3059b069a92488e3ec0fa44c192b1b3bc3b000",
+    "production_acceptance": false
+  },
+  "manifest": {
+    "ref": "manifest:w031-report-failure:4790af6d419affdb1627be900984ff1bfc8abd00f4c502ca42eda380240b850a",
+    "uri": "outputs/w031-report-failure/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/manifest.json"
+  },
+  "validation": {
+    "ref": "validation:w031-report-failure:63201baf687fba8111ba76586aaa92ac44b97ed8bb581f67beef1ad836d5bbbf",
+    "disposition": "requires_review",
+    "counts": {
+      "pass": 6,
+      "deferred": 5
+    },
+    "deferred": [
+      "calibre_drc",
+      "calibre_lvs",
+      "production_downstream_open_syntax",
+      "virtuoso_dry_run",
+      "virtuoso_readback"
+    ]
+  },
+  "reporting": {
+    "ref": "reporting:w031-report-failure:b289cb621959e6293271896cc621e2769bba6a34eb725905fe3ef88c0bec42d3",
+    "execution_status": "error",
+    "validation_sha256": "63201baf687fba8111ba76586aaa92ac44b97ed8bb581f67beef1ad836d5bbbf",
+    "files": [
+      {
+        "role": "human_report",
+        "uri": "outputs/w031-report-failure/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/reports/63201baf687fba8111ba76586aaa92ac44b97ed8bb581f67beef1ad836d5bbbf/first/report.md",
+        "size_bytes": 16054,
+        "actual_byte_sha256": "362b0a304ff6e29368fb6b70ff13dba954f0b04114d82bdb4177ecb0eb29789e",
+        "status": "written",
+        "required": true
+      },
+      {
+        "role": "machine_report",
+        "uri": "outputs/w031-report-failure/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/reports/63201baf687fba8111ba76586aaa92ac44b97ed8bb581f67beef1ad836d5bbbf/first/report.json",
+        "reason": "final path occupied by a different or mutable object",
+        "errno": 17,
+        "status": "failed",
+        "required": true
+      }
+    ]
+  }
+}

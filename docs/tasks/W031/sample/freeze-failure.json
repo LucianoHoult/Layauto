@@ -1,0 +1,32 @@
+{
+  "run_id": "w031-freeze-failure",
+  "terminal": "pipeline_result:w031-freeze-failure:9e5030432681aa034e0db4f5a9d1a83872ec9064505ffdb65b287fb9cf0d3493",
+  "lifecycle_status": "terminal",
+  "deployment_disposition": "reject",
+  "closure": "closure:w031-freeze-failure:309106e80cb65c39f4c2601a0ffd2fc608429eb0308bd6bfffb63416edb6f23a",
+  "closure_kind": "run_record_freeze_failure",
+  "head_status": "current",
+  "run_record": null,
+  "snapshot": {
+    "ref": "snapshot:w031-normal:defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c",
+    "version": 0
+  },
+  "eco_commits": [],
+  "audits": [
+    "planning_audit:w031-freeze-failure:d844e80c9a8a5ca5fade55eb235e6c9bbe725f7662b57b96666ee341e868e91b",
+    "rule_audit:w031-freeze-failure:ca321692d0ca1870af201e654140c649d5fe96a2f2ddd5b5db7f9b5038898cbe"
+  ],
+  "failures": [
+    {
+      "ref": "stage_failure:w031-freeze-failure:6b8c0495ae4733fc7bf664338c6c25071a62dc49cdf1cf0794108b35be14059b",
+      "stage": "run_record_freeze",
+      "code": "RunRecordFreezeFailure",
+      "reason": "W031 RunRecord freeze failure",
+      "locations": [],
+      "completed": [
+        "planning_audit:w031-freeze-failure:d844e80c9a8a5ca5fade55eb235e6c9bbe725f7662b57b96666ee341e868e91b",
+        "rule_audit:w031-freeze-failure:ca321692d0ca1870af201e654140c649d5fe96a2f2ddd5b5db7f9b5038898cbe"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "run_id": "w031-wrong-cdl",
+  "terminal": "pipeline_result:w031-wrong-cdl:087e07d7709f416dea8664e01d9045fab27fe9a37f4be24f025a729e81d1f49d",
+  "lifecycle_status": "terminal",
+  "deployment_disposition": "reject",
+  "closure": "closure:w031-wrong-cdl:86f4e554d8b7250d42c76f2a15a898f5c9ee4cc03330013c4244926a924f7447",
+  "closure_kind": "with_run_record",
+  "head_status": "current",
+  "run_record": {
+    "ref": "run_record:w031-wrong-cdl:ef68cc6344ee4114049c9b6f06c476062b463a9a41b8434b7cd70b4dc0bdfa79",
+    "status": "no_change"
+  },
+  "snapshot": {
+    "ref": "snapshot:w031-normal:defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c",
+    "version": 0
+  },
+  "eco_commits": [],
+  "audits": [
+    "planning_audit:w031-wrong-cdl:1581c4641673eccc070604149473477759a794a5636e21fc08df4e1f9fafb718",
+    "rule_audit:w031-wrong-cdl:482b1e75d82a71ddb394ab41f520c6b0f4d7079f6a302a37e2ee9681acaefde6"
+  ],
+  "failures": [
+    {
+      "ref": "stage_failure:w031-wrong-cdl:0a37c6c9439e77a5ad078f14f21755f69eb6c3454b7e9d30aa37dbb71c94878f",
+      "stage": "6.validation",
+      "code": "SELF_CONSISTENCY_VIOLATION",
+      "reason": "cdl_semantics=fail, fixture_oracle=fail",
+      "locations": [
+        "outputs/w031-wrong-cdl/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/output.cdl:2:23",
+        "outputs/w031-wrong-cdl/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/output.cdl:2:23"
+      ],
+      "completed": [
+        "run_record:w031-wrong-cdl:ef68cc6344ee4114049c9b6f06c476062b463a9a41b8434b7cd70b4dc0bdfa79",
+        "snapshot:w031-normal:defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c",
+        "outputs/w031-wrong-cdl/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/manifest.json@sha256:28fe2dd32ee266acafe5d97f47772861899ebeaa673dffc2e8d368893df86ee8"
+      ]
+    }
+  ],
+  "policy": {
+    "uri": "validation_policy.json",
+    "sha256": "eb72ecf8a5b5c2e9796d6195cb3059b069a92488e3ec0fa44c192b1b3bc3b000",
+    "production_acceptance": false
+  },
+  "manifest": {
+    "ref": "manifest:w031-wrong-cdl:28fe2dd32ee266acafe5d97f47772861899ebeaa673dffc2e8d368893df86ee8",
+    "uri": "outputs/w031-wrong-cdl/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/manifest.json"
+  },
+  "validation": {
+    "ref": "validation:w031-wrong-cdl:f03e1eadde0e043cad7121bf5107b79c1bbe684c14886daa696a74866ec66c17",
+    "disposition": "reject",
+    "counts": {
+      "pass": 4,
+      "fail": 2,
+      "deferred": 5
+    },
+    "deferred": [
+      "calibre_drc",
+      "calibre_lvs",
+      "production_downstream_open_syntax",
+      "virtuoso_dry_run",
+      "virtuoso_readback"
+    ]
+  },
+  "reporting": {
+    "ref": "reporting:w031-wrong-cdl:152ecf6a9d517626dc028480f38cf5ca3a82193cc9e139a4a89a4de6e9e3ce30",
+    "execution_status": "pass",
+    "validation_sha256": "f03e1eadde0e043cad7121bf5107b79c1bbe684c14886daa696a74866ec66c17",
+    "files": [
+      {
+        "role": "human_report",
+        "uri": "outputs/w031-wrong-cdl/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/reports/f03e1eadde0e043cad7121bf5107b79c1bbe684c14886daa696a74866ec66c17/first/report.md",
+        "size_bytes": 17134,
+        "actual_byte_sha256": "9f0b399579f03ef748e3adc1daf2354dca96e80142c30b024a0a46d6f8666c3c",
+        "status": "written",
+        "required": true
+      },
+      {
+        "role": "machine_report",
+        "uri": "outputs/w031-wrong-cdl/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/reports/f03e1eadde0e043cad7121bf5107b79c1bbe684c14886daa696a74866ec66c17/first/report.json",
+        "size_bytes": 70222,
+        "actual_byte_sha256": "5b50983d6061bd277256c8cb625b56fb5c09ab5e4562dce5738e56ba9bcbed51",
+        "status": "written",
+        "required": true
+      }
+    ]
+  },
+  "trace": {
+    "check": "cdl_semantics",
+    "execution_status": "fail",
+    "location": "outputs/w031-wrong-cdl/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/output.cdl:2:23",
+    "field": "INV_M1_SYNTH/MN0/parameters/NFIN",
+    "expected": "5",
+    "actual": "6",
+    "artifact": {
+      "type": "cdl",
+      "uri": "outputs/w031-wrong-cdl/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/output.cdl",
+      "size_bytes": 162,
+      "actual_byte_sha256": "ac5e972e3051bc7a169a5b924fb3d764aefb34b698819f5ddb9a72f81a356cab",
+      "required": true
+    },
+    "line_text": "MN0 Y A VSS VSS TOY_N NFIN=6 NF=1 M=1 L=4n W=2n VT=toy",
+    "column": 23
+  }
+}

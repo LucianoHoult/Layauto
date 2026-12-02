@@ -1,0 +1,29 @@
+{
+  "checking_run": "review-reader",
+  "snapshot_created_by": "review-owner",
+  "manifest": "manifest:review-reader:de2f1c894bd14013bda3232b9503c6af5d9f52613447b3746700af822f912bce",
+  "validation_sha256": [
+    "50e2c0ea2e8ce1155dae7dd535eafcf50dedb58896d634c84bffff9feea6a4e5",
+    "899af945f94eaa695355ea28bb4d16fc52def49ed720e70406242dc7c9fc0622"
+  ],
+  "crossed_conflict": "/reporting/validation_sha256: expected '50e2c0ea2e8ce1155dae7dd535eafcf50dedb58896d634c84bffff9feea6a4e5', found '899af945f94eaa695355ea28bb4d16fc52def49ed720e70406242dc7c9fc0622'",
+  "interleaved_observations": [
+    "stage5_closed",
+    "terminal"
+  ],
+  "outer_write": "RootConflict",
+  "terminal_pointer": "pipeline_result:review-reader:781bbf5dcec91ab12998ba9b690fc8f68e9bd60797bc368c12e4daeb52594610",
+  "lifecycle": "terminal",
+  "disposition": "requires_review",
+  "head_at_finalization": "current",
+  "validated_checks": {
+    "pass": 6,
+    "deferred": 5
+  },
+  "report_sha256": {
+    "human_report": "fb78e4c334ba240255c6f49bef53cb12fdce16924469d73f4f7a5b24aed19585",
+    "machine_report": "ef7a1556bfa8b40ac6529d9d1440e5d9336029d2e9bb661386452723f6678f8b"
+  },
+  "generation_delta": 1,
+  "phase_after_replay": "terminal"
+}

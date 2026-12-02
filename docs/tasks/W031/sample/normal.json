@@ -1,0 +1,70 @@
+{
+  "run_id": "w031-normal",
+  "terminal": "pipeline_result:w031-normal:ce1449480ad03295c7161258b42e0a5d8a6be460c9a6bdcf8e1132beeb5d9720",
+  "lifecycle_status": "terminal",
+  "deployment_disposition": "requires_review",
+  "closure": "closure:w031-normal:1bead9f88f8737c1c1e81c969bfc05bbc27e4a976de8505bbbc20bf46c79be87",
+  "closure_kind": "with_run_record",
+  "head_status": "current",
+  "run_record": {
+    "ref": "run_record:w031-normal:d7239009fe8de7788dfd463ab457c89ba64929c3a7879d735a79b95eee261bc1",
+    "status": "no_change"
+  },
+  "snapshot": {
+    "ref": "snapshot:w031-normal:defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c",
+    "version": 0
+  },
+  "eco_commits": [],
+  "audits": [
+    "planning_audit:w031-normal:68ff01d6a0338b74d8833b6a1f1cfd78f47c3768356e26f944911240e0d63613",
+    "rule_audit:w031-normal:b9d71fd2048f8f1517d1416d1c96cd83c68bc3f6d654edc0477ab1df8493177f"
+  ],
+  "failures": [],
+  "policy": {
+    "uri": "validation_policy.json",
+    "sha256": "eb72ecf8a5b5c2e9796d6195cb3059b069a92488e3ec0fa44c192b1b3bc3b000",
+    "production_acceptance": false
+  },
+  "manifest": {
+    "ref": "manifest:w031-normal:a96aa52e54cd8f8f1dc55b67f270382bc857d192a5aa374501b3ec66c21deafa",
+    "uri": "outputs/w031-normal/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/manifest.json"
+  },
+  "validation": {
+    "ref": "validation:w031-normal:442f857729c30f31001097b4475a5ec625ec04d191502958a7cf71751d78160f",
+    "disposition": "requires_review",
+    "counts": {
+      "pass": 6,
+      "deferred": 5
+    },
+    "deferred": [
+      "calibre_drc",
+      "calibre_lvs",
+      "production_downstream_open_syntax",
+      "virtuoso_dry_run",
+      "virtuoso_readback"
+    ]
+  },
+  "reporting": {
+    "ref": "reporting:w031-normal:75547a6facc83297898ff737ab97ce1ce0fb5d78879a85566c6bbe17d1943c77",
+    "execution_status": "pass",
+    "validation_sha256": "442f857729c30f31001097b4475a5ec625ec04d191502958a7cf71751d78160f",
+    "files": [
+      {
+        "role": "human_report",
+        "uri": "outputs/w031-normal/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/reports/442f857729c30f31001097b4475a5ec625ec04d191502958a7cf71751d78160f/first/report.md",
+        "size_bytes": 15846,
+        "actual_byte_sha256": "ef23f386fa95049a2b4881e6c9134e4865949f005315787b16c0dd5c19c86ddf",
+        "status": "written",
+        "required": true
+      },
+      {
+        "role": "machine_report",
+        "uri": "outputs/w031-normal/defce42ba910b62477be656d4627fb194dff47f28d4df60b4719824f6811c23c/first/reports/442f857729c30f31001097b4475a5ec625ec04d191502958a7cf71751d78160f/first/report.json",
+        "size_bytes": 72503,
+        "actual_byte_sha256": "cc1f958aa485909b814ace97d55fe8d93ab8c82b855f1290f175219d48eca378",
+        "status": "written",
+        "required": true
+      }
+    ]
+  }
+}
