@@ -52,3 +52,24 @@ PYTHONPATH=.:tests/contracts python -B docs/tasks/W030/pm_same_manifest.py
 ### 补修交接
 
 > 在原 W030 分支修复 PM-01。保持 W029 冻结字节、摘要、原始位置和 reject 结论。人读报告对孤立码位给出清楚且可区分的转义；机读报告解码后要能还原原始 validation，ReportingResult 也要能编码、解码并保留原 StageFailure。三个案例均检查磁盘文件、长度和实际摘要。若另有真实的报告写入失败，回执继续分别说明上游验证和报告失败。复跑定向对照，请独立 reviewer 换一个文本位置或低代理码位从公开入口复验。保存证据和完整 SHA，推回原分支交 PM。
+
+### PM-01 补修结果（交 PM 复验）
+
+产品提交为 `defb0e8f6ca77843af076b264cfa66c36600c70f`，tree 为 `ef6ea359158d3f8fdf229ca05c1649935efcb5fb`。在基线 `b143f36ef2e138cd649351b3bcb48c81e77193a9` 先运行了任务卡原探针，复得普通字符成功、两个孤立码位案例均抛出 UnicodeEncodeError 的结果。[修前实测](W030/pm01-fix/before.json)
+
+| 公开入口复验 | 磁盘观测 |
+| --- | --- |
+| 错值含 📐、错值含 U+D800、额外键含 U+D800 | `--require-fixed` 三例均写成 report.md 和 report.json。机读报告解码后与 W029 整份 validation 相等，原定位及 SHA-256 可回查。ReportingResult 也能写入、读回，报告写入为 pass，验证仍为 reject。[三例结果](W030/pm01-fix/fixed.json) · [安装实跑的逐文件长度与完整 SHA-256](W030/pm01-fix/wheel.json) |
+| 部分写入和原尝试重试 | 同一清单在缺 GDS 后验证为 reject。占住 Markdown 路径，回执同时记录原 6.validation 和本次 6.reporting。释放路径后补齐 Markdown，已有 64,261 字节的 JSON 保持原 inode、字节和摘要，原验证 SHA-256 也相同。[实测回执摘要](W030/pm01-fix/retry.json) |
+| 独立低代理码位反例 | Reviewer 在嵌套键中放入 U+DFFF 与字面文本 `\udfff`，经 GitHub 风格 Markdown 渲染，前者显示为 `\udfff`，后者为 `\u005cudfff`。从磁盘重开两份报告和回执，核对原错误位置、摘要和 reject。[独立复核、实物与命令](W030/pm01-review/README.md) |
+
+补修只涉及 W030 输出编码。原始反斜线引入转义时，Markdown 用其码位 `\u005c` 显示；机器 JSON 和回执沿用原 UTF-8 格式，对孤立代理码位使用 JSON 转义。基线保存的三份回执都能读回并逐字节再编码。
+
+在仓库根目录使用 Python 3.12.14 复验。W030 合同 11 项通过（含新加的 U+DCAB 用例），strict mypy 的 138 个源文件通过。干净安装从产品提交的归档构建，159 个包文件与 wheel 及源码一致，公开入口完成三例。W029 的记录和检查实现沿用基线，双解释器全量归 Stage 6 集成。若改动报告编码、验证 wire 或重试发布逻辑，应再跑相应对照。
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W030/pm01_text.py --require-fixed
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W030/pm_same_manifest.py
+python -B -m pytest -p no:cacheprovider -q tests/contracts/test_w030_reporting.py
+python -m mypy
+```

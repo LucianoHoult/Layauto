@@ -1,0 +1,94 @@
+{
+  "run_record": "run_record:w030-pm-text:5df8aad776a44808112017b102890dd6d0ad92568d0a5e650e933a7f1708a6d0",
+  "snapshot": "snapshot:w030-pm-text:fe9f2dd927aef94c19199741c483bdbac82ef19f0b765960c5fae9d80dcd12e1",
+  "repository_unchanged": true,
+  "cases": {
+    "scalar-value": {
+      "layout_sha256": "5d0a72a580eedf33bbc860f408eee03b2f47f063348b9cd2e7c1cbc030d63b57",
+      "layout_bytes": 546250,
+      "validation_sha256": "bc49937fe41c13f5279659a6818995d6ce38d09ebfdaeeb194dcf3191ccb9e19",
+      "validation": "reject",
+      "stage": "6.validation",
+      "checks": {
+        "geometry_readback": "pass",
+        "cdl_semantics": "pass",
+        "json_components": "fail",
+        "fixture_oracle": "pass",
+        "audit_readiness": "pass",
+        "all_mandatory_toy_rules": "pass",
+        "calibre_drc": "deferred",
+        "calibre_lvs": "deferred",
+        "production_downstream_open_syntax": "deferred",
+        "virtuoso_dry_run": "deferred",
+        "virtuoso_readback": "deferred"
+      },
+      "location": [
+        "outputs/w030-pm-text/fe9f2dd927aef94c19199741c483bdbac82ef19f0b765960c5fae9d80dcd12e1/scalar-value/layout.json#/schema_version"
+      ],
+      "reporting_result_returned": true,
+      "report_write_status": "pass",
+      "files": [
+        "report.json",
+        "report.md"
+      ]
+    },
+    "unpaired-value": {
+      "layout_sha256": "0dcc62c06bd8e955e0c1ccbea2b621d083aaefa83b305873e85d4deb5552ae63",
+      "layout_bytes": 546244,
+      "validation_sha256": "7423fa608e58dffe78e75c1eb0457ddd8e6572482c1d48b31e86476a3fe60149",
+      "validation": "reject",
+      "stage": "6.validation",
+      "checks": {
+        "geometry_readback": "pass",
+        "cdl_semantics": "pass",
+        "json_components": "fail",
+        "fixture_oracle": "pass",
+        "audit_readiness": "pass",
+        "all_mandatory_toy_rules": "pass",
+        "calibre_drc": "deferred",
+        "calibre_lvs": "deferred",
+        "production_downstream_open_syntax": "deferred",
+        "virtuoso_dry_run": "deferred",
+        "virtuoso_readback": "deferred"
+      },
+      "location": [
+        "outputs/w030-pm-text/fe9f2dd927aef94c19199741c483bdbac82ef19f0b765960c5fae9d80dcd12e1/unpaired-value/layout.json#/schema_version"
+      ],
+      "reporting_result_returned": true,
+      "report_write_status": "pass",
+      "files": [
+        "report.json",
+        "report.md"
+      ]
+    },
+    "unpaired-key": {
+      "layout_sha256": "d256a4b283f6a0b5d7b3456738a1c9b88cfbb2f33f4763943cc671878b606911",
+      "layout_bytes": 546279,
+      "validation_sha256": "08dac56f49386c0bffe0608a63b29a4f4834dce5aa25bf13de909a0e546c0b54",
+      "validation": "reject",
+      "stage": "6.validation",
+      "checks": {
+        "geometry_readback": "pass",
+        "cdl_semantics": "pass",
+        "json_components": "fail",
+        "fixture_oracle": "pass",
+        "audit_readiness": "pass",
+        "all_mandatory_toy_rules": "pass",
+        "calibre_drc": "deferred",
+        "calibre_lvs": "deferred",
+        "production_downstream_open_syntax": "deferred",
+        "virtuoso_dry_run": "deferred",
+        "virtuoso_readback": "deferred"
+      },
+      "location": [
+        "outputs/w030-pm-text/fe9f2dd927aef94c19199741c483bdbac82ef19f0b765960c5fae9d80dcd12e1/unpaired-key/layout.json#/label-\ud800"
+      ],
+      "reporting_result_returned": true,
+      "report_write_status": "pass",
+      "files": [
+        "report.json",
+        "report.md"
+      ]
+    }
+  }
+}
