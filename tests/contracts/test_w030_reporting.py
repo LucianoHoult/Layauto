@@ -10,7 +10,9 @@ import pytest
 from docs.tasks.W027.example import publish_sample
 from docs.tasks.W028.example import stage_normal
 from docs.tasks.W030.example import make_exports
-from layauto_v2.pipeline import report_failure, report_success, run_stage5, validate_core_artifacts
+from layauto_v2.pipeline import (
+    export_core_artifacts, report_failure, report_success, run_stage5, validate_core_artifacts,
+)
 from layauto_v2.reporting import ReportingPrerequisiteError, ReportingResult
 from layauto_v2.validation import ValidationResult
 from w005_cases import read_json, rebind, write_json
@@ -213,3 +215,41 @@ def test_one_occupied_required_path_preserves_sibling_and_upstream(published, bl
     assert (site / written.uri).stat().st_ino == inode
     assert (frozen, marker_before, repo_before) == (
         validation.to_bytes(), (site / manifest.uri).read_bytes(), repo.snapshot())
+
+
+def test_report_preserves_surrogate_diagnostic_and_literal_escape(published, tmp_path):
+    site, repo, cases = published
+    normal, _ = cases['normal']
+    layout, = (row for row in normal.objects if row.type == 'json')
+    doc = read_json(site / layout.uri)
+    key = '📐-unit-' + chr(0xDCAB) + r'-literal-\udcab'
+    doc['linkage'][key] = 'unexpected'
+    payload = json.dumps(doc, ensure_ascii=True).encode('ascii')
+    with patch('layauto_v2.export.core.encode_layout', return_value=payload):
+        manifest = export_core_artifacts(repo, normal.run_id, 'text-diagnostic')
+    validation = validate_core_artifacts(repo, normal.run_id, manifest.uri)
+    frozen = validation.to_bytes()
+    digest = sha256(frozen).hexdigest()
+    obj, = (row for row in manifest.objects if row.type == 'json')
+    location = f'{obj.uri}#/linkage/{key}'
+    failure = validation.stage_failure
+    assert failure is not None and failure.localized_refs == (location,)
+
+    receipt = report_failure(repo, normal.run_id, manifest.uri, validation, failure, 'paired')
+    receipt_path = tmp_path / 'reporting.json'
+    receipt_path.write_bytes(receipt.to_bytes())
+    restored = ReportingResult.from_bytes(receipt_path.read_bytes())
+    assert restored == receipt
+    assert restored.execution_status == 'pass'
+    assert restored.validation_disposition == restored.disposition == 'reject'
+    assert restored.validation_failure == failure and restored.validation_sha256 == digest
+
+    for row in restored.reports:
+        data = (site / row.uri).read_bytes()
+        assert (row.status, row.size_bytes, row.actual_byte_sha256) == ('written', len(data), sha256(data).hexdigest())
+    human, machine = restored.reports
+    markdown = (site / human.uri).read_text(encoding='utf-8')
+    assert f'{obj.uri}#/linkage/' + r'📐-unit-\udcab-literal-\u005cudcab' in markdown
+    report = read_json(site / machine.uri)
+    assert report['validation'] == json.loads(frozen) and report['validation_sha256'] == digest
+    assert report['validation']['stage_failure']['localized_refs'] == [location]

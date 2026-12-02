@@ -2,9 +2,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import re
 
 from layauto_v2.domain.codec import FrozenMap, Value
 from layauto_v2.domain.geometry import mapping, sequence
+
+
+def _markdown_bytes(text: str) -> bytes:
+    # Escape literal slashes introducing a Unicode escape too. CommonMark
+    # collapses doubled backslashes in prose, but leaves \u005c visible.
+    text, literals = re.subn(r'(?<!\\)\\+(?=u[0-9a-fA-F]{4}|[\ud800-\udfff])',
+                             lambda match: r'\u005c' * len(match[0]), text)
+    if literals or re.search(r'[\ud800-\udfff]', text):
+        text += '\n' + r'诊断文本中，孤立代理码位显示为 \uXXXX，转义前的原始反斜线显示为 \u005c。' + '\n'
+    return text.encode('utf-8', errors='backslashreplace')
 
 
 def _rows(value: Value) -> Iterator[FrozenMap]:
@@ -197,4 +208,4 @@ def render_markdown(report: FrozenMap) -> bytes:
               f"策略 `{_source(validation['policy_ref'])}` 的 SHA-256 为 "
               f"`{_show(mapping(validation['policy_ref'])['sha256'])}`。", '']
     lines += _table(('冻结记录', '引用'), [(key, value) for key, value in run.items() if key.endswith('_ref')])
-    return ('\n'.join(lines).rstrip() + '\n').encode('utf-8')
+    return _markdown_bytes('\n'.join(lines).rstrip() + '\n')

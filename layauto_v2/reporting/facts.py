@@ -186,4 +186,6 @@ def build_reports(repository: PublicationRepository, ctx: ValidationInputs, vali
     })
     encoded = json.dumps(report, default=lambda obj: dict(mapping(obj)), sort_keys=True, indent=2,
                          ensure_ascii=False, allow_nan=False) + '\n'
-    return render_markdown(report), encoded.encode('utf-8')
+    # The JSON encoder has already quoted literal backslashes. Encoding a lone
+    # surrogate as a JSON Unicode escape preserves its value on readback.
+    return render_markdown(report), encoded.encode('utf-8', errors='backslashreplace')

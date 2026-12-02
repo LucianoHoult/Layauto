@@ -126,7 +126,7 @@ class ReportingResult:
 
     def to_bytes(self) -> bytes:
         return json.dumps(asdict(self), sort_keys=True, ensure_ascii=False, separators=(',', ':'),
-                          allow_nan=False).encode('utf-8')
+                          allow_nan=False).encode('utf-8', errors='backslashreplace')
 
     @classmethod
     def from_bytes(cls, data: bytes) -> ReportingResult:
