@@ -209,6 +209,48 @@ def test_response_loss_replay_after_competitor_and_terminal_writes(closed, monke
     assert repo.snapshot() == after
 
 
+def test_pipeline_recovers_its_own_lost_response(closed, monkeypatch):
+    repo, req, _, _ = closed
+    before = repo.snapshot()
+    replies_lost = []
+
+    def lose_response(point):
+        if point == 'finalize_pipeline.after_switch':
+            replies_lost.append(repo.load_attempt(req.run_id).terminal_ref)
+            raise OSError('response lost after terminal publication')
+
+    monkeypatch.setattr(repo, '_fault_injector', lose_response)
+    result = pipeline.finalize_pipeline(repo, req)
+    assert result == complete(repo, req, 'requires_review') == repo.replay_terminal(req)
+    assert replies_lost == [result.ref]
+    after = repo.snapshot()
+    assert after.generation == before.generation + 1 and after.idempotency_count == before.idempotency_count + 1
+
+
+def test_pipeline_storage_failure_reports_the_visible_competing_terminal(closed, monkeypatch):
+    repo, req, other, _ = closed
+    rival = replace(other, idempotency_key='competing-reject')
+    before = repo.snapshot()
+    entered = False
+
+    def fail_during_switch(point):
+        nonlocal entered
+        if point == 'finalize_pipeline.before_switch' and not entered:
+            entered = True
+            repo.finalize_pipeline(rival)
+            raise OSError('first publisher lost storage')
+
+    monkeypatch.setattr(repo, '_fault_injector', fail_during_switch)
+    outcome = pipeline.finalize_pipeline(repo, req)
+    assert isinstance(outcome, PublicationUnavailable) and entered
+    assert outcome.operation == 'finalize_pipeline' and outcome.causes[0].message == 'first publisher lost storage'
+    winner = complete(repo, rival, 'reject')
+    assert outcome.attempt == repo.load_attempt(req.run_id) and outcome.attempt.terminal_ref == winner.ref
+    assert repo.replay_terminal(req) is None and repo.replay_terminal(rival) == winner
+    after = repo.snapshot()
+    assert after.generation == before.generation + 1 and after.idempotency_count == before.idempotency_count + 1
+
+
 @pytest.mark.parametrize('race', ['same-request', 'same-key', 'other-key'])
 def test_concurrent_valid_publishers_get_one_complete_terminal(closed, race):
     repo, earlier, later, _ = closed
