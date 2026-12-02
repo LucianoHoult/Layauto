@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为已通过 [PM 合并前验收](#pm2-receipt)，等待 main 集成。** 本项接续 [W029 实物回读](W029-artifact-readback-validation.md#pm3-integration)，属于 M1 的 Stage 6。执行分支为 `codex/w030-stage6-run-reports`。目标是从同一次运行的冻结记录生成配置指定的 `report.md`、`report.json` 和可读取的 `ReportingResult`。读者应能看明白这次为什么无需修改、实际检查了什么、哪一项要求人工处理，以及从哪里核实。下一节点负责汇总并发布运行终态。
+**阶段为已验收并完成 [main 合并版组合验证](#pm3-integration)。** 本项接续 [W029 实物回读](W029-artifact-readback-validation.md#pm3-integration)，属于 M1 的 Stage 6。执行分支为 `codex/w030-stage6-run-reports`。目标是从同一次运行的冻结记录生成配置指定的 `report.md`、`report.json` 和可读取的 `ReportingResult`。读者应能看明白这次为什么无需修改、实际检查了什么、哪一项要求人工处理，以及从哪里核实。下一节点负责汇总并发布运行终态。
 
 格式和信息来源见[人读预期样张](W003/examples/report.expected.md)、[机读预期样张](W003/examples/report.expected.json)、[成功与失败合同](W003/contracts.md)、[样本输出配置](../../tests/fixtures/w003_m1/site_config.yaml)及[冻结验证策略](../../tests/fixtures/w003_m1/validation_policy.json)。架构依据为[§2.7](../architecture.md#27-stage-6artifact-export-与-validation)、[§10.6](../architecture.md#106-reportsvisualization-与-debug-artifacts)及[§11.11](../architecture.md#1111-export)。
 
@@ -83,3 +83,23 @@ PM 在交付提交 `21456e5dc63895bfc51bf611acc042a1f8047831` 以 Python 3.12.14
 另从独立 reviewer 的交付目录直接读四份文件，用 Pandoc 以 GFM 渲染人读报告定位行，辨出孤立低代理码位与原始六个普通字符。机器报告的 validation 与原记录逐字段相等，原验证字节的 SHA-256 与回执一致，回执逐字节重编码一致。实读 Markdown 16,408 字节、JSON 72,992 字节，两件的 SHA-256 与回执相符。另核修前样本的三份回执仍可逐字节重编码。[可复核实物](W030/pm01-review/README.md)
 
 产品、测试与打包配置和受测提交 `defb0e8f6ca77843af076b264cfa66c36600c70f` 一致。针对该修正的 11 项合同测试、138 文件 typing、干净安装冒烟采信执行记录。**PM-01 关闭，A1–A5 通过合并前验收。** 合并后将核对同一清单的两次验证、报告部分写入和重试，双解释器全量留到 Stage 6 终态集成节点。
+
+<a id="pm3-integration"></a>
+
+## PM3　main 合并版验收
+
+[PR #105](https://github.com/LucianoHoult/Layauto/pull/105) 已合并为 `419db084bba806741703685bf8c6575be1739f72`。合并提交和已验收分支头 `71572a522ff6de9afeba93e74c19308c7d8d6082` 的完整 Git 树相同。PM 在合并提交的独立工作区从实际 W003/W004 输入运行了以下两组公开流程。
+
+| 环境 | 从磁盘和仓库读到的结果 |
+| --- | --- |
+| Python 3.10.22 | 同一清单在 GDS 齐全、GDS 被移走后各验证一次，分别得到 requires_review 和 reject。两份冻结观察可各自出报告。对后者占住 Markdown 路径，回执同时保留 6.validation 与 6.reporting，JSON 仍可读。释放该路径后，同尝试补齐 Markdown，JSON 的原 inode、字节和摘要一致，验证仍为 reject。 |
+| Python 3.12.14，Pandoc 3.1.11.1 | 从实际导出件生成带嵌套错误键的 W029 记录和两份报告。将定位行按 GFM 渲染，孤立 U+DFFF 和同名的字面转义可区分。两份文件长度和真实摘要匹配回执，机读 validation 与冻结记录逐字段相等，原失败定位可读。报告写入 pass，验证 reject。 |
+
+[本次运行的清单、摘要及结果](W030/pm03-integration.json)。下列命令在仓库根目录分别用相应解释器运行；低代理码位探针需要 Pandoc。
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W030/pm_same_manifest.py
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W030/pm01-review/low_surrogate.py "$(mktemp -d)/low"
+```
+
+**W030 集成验收通过，PM-01 已关闭。** [W031](W031-stage6-terminal-publication.md) 负责发布可按 run id 读回的唯一终态。Stage 6 的双解释器全量留到终态实现合入后的实际版本。

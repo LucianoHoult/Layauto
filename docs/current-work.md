@@ -4,7 +4,9 @@
 
 ## 当前节点
 
-**[W030 合并前复验通过](tasks/W030-stage6-run-reports.md#pm2-receipt)。** PM-01 已关闭，等待 main 集成及组合检查。
+**当前派发 [W031 运行终态发布与读回](tasks/W031-stage6-terminal-publication.md)。** 执行分支为 `codex/w031-stage6-terminal-publication`。调用方将能按 run id 读取唯一的最终结论，沿引用查回实际通过、延期及失败的环节。
+
+**[W030 已验收并合入 main](tasks/W030-stage6-run-reports.md#pm3-integration)。** 两份报告和回执支持正常、验证失败以及部分写入后的重试。PM-01 已关闭。
 
 **[W029 已验收并合入 main](tasks/W029-artifact-readback-validation.md#pm3-integration)。** PM-01 已关闭。三件实物可对照快照和手写样本验证，错 CDL 及同分量内接错漏极均能定位。
 
