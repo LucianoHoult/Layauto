@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为执行中，待 [PM-01 局部补修](#pm01)。** 本项接续 [W029 实物回读](W029-artifact-readback-validation.md#pm3-integration)，属于 M1 的 Stage 6。执行分支为 `codex/w030-stage6-run-reports`。目标是从同一次运行的冻结记录生成配置指定的 `report.md`、`report.json` 和可读取的 `ReportingResult`。读者应能看明白这次为什么无需修改、实际检查了什么、哪一项要求人工处理，以及从哪里核实。下一节点负责汇总并发布运行终态。
+**阶段为已通过 [PM 合并前验收](#pm2-receipt)，等待 main 集成。** 本项接续 [W029 实物回读](W029-artifact-readback-validation.md#pm3-integration)，属于 M1 的 Stage 6。执行分支为 `codex/w030-stage6-run-reports`。目标是从同一次运行的冻结记录生成配置指定的 `report.md`、`report.json` 和可读取的 `ReportingResult`。读者应能看明白这次为什么无需修改、实际检查了什么、哪一项要求人工处理，以及从哪里核实。下一节点负责汇总并发布运行终态。
 
 格式和信息来源见[人读预期样张](W003/examples/report.expected.md)、[机读预期样张](W003/examples/report.expected.json)、[成功与失败合同](W003/contracts.md)、[样本输出配置](../../tests/fixtures/w003_m1/site_config.yaml)及[冻结验证策略](../../tests/fixtures/w003_m1/validation_policy.json)。架构依据为[§2.7](../architecture.md#27-stage-6artifact-export-与-validation)、[§10.6](../architecture.md#106-reportsvisualization-与-debug-artifacts)及[§11.11](../architecture.md#1111-export)。
 
@@ -73,3 +73,13 @@ PYTHONPATH=.:tests/contracts python -B docs/tasks/W030/pm_same_manifest.py
 python -B -m pytest -p no:cacheprovider -q tests/contracts/test_w030_reporting.py
 python -m mypy
 ```
+
+<a id="pm2-receipt"></a>
+
+## PM2　合并前复验
+
+PM 在交付提交 `21456e5dc63895bfc51bf611acc042a1f8047831` 以 Python 3.12.14 运行原探针 `pm01_text.py --require-fixed`。三个案例都从同一第 0 版快照导出。有效字符 📐、值中的孤立 U+D800 和键名中的孤立 U+D800 均得到两份可读的 UTF-8 报告。W029 的 11 项检查、原始错误定位和 reject 均保留；回执编码、解码成功，报告写入状态为 pass。三次调用前后仓库观测一致。[本次运行及定位](W030/pm02-receipt.json)
+
+另从独立 reviewer 的交付目录直接读四份文件，用 Pandoc 以 GFM 渲染人读报告定位行，辨出孤立低代理码位与原始六个普通字符。机器报告的 validation 与原记录逐字段相等，原验证字节的 SHA-256 与回执一致，回执逐字节重编码一致。实读 Markdown 16,408 字节、JSON 72,992 字节，两件的 SHA-256 与回执相符。另核修前样本的三份回执仍可逐字节重编码。[可复核实物](W030/pm01-review/README.md)
+
+产品、测试与打包配置和受测提交 `defb0e8f6ca77843af076b264cfa66c36600c70f` 一致。针对该修正的 11 项合同测试、138 文件 typing、干净安装冒烟采信执行记录。**PM-01 关闭，A1–A5 通过合并前验收。** 合并后将核对同一清单的两次验证、报告部分写入和重试，双解释器全量留到 Stage 6 终态集成节点。

@@ -4,7 +4,7 @@
 
 ## 当前节点
 
-**[W030 正在补修 PM-01](tasks/W030-stage6-run-reports.md#pm01)。** 普通报告和部分写入重试已复核；W029 已记录的孤立 Unicode 代理码位会阻断失败报告生成。执行分支为 `codex/w030-stage6-run-reports`。
+**[W030 合并前复验通过](tasks/W030-stage6-run-reports.md#pm2-receipt)。** PM-01 已关闭，等待 main 集成及组合检查。
 
 **[W029 已验收并合入 main](tasks/W029-artifact-readback-validation.md#pm3-integration)。** PM-01 已关闭。三件实物可对照快照和手写样本验证，错 CDL 及同分量内接错漏极均能定位。
 
