@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为可执行。** 本项接续 [W029 实物回读](W029-artifact-readback-validation.md#pm3-integration)，属于 M1 的 Stage 6。执行分支为 `codex/w030-stage6-run-reports`。目标是从同一次运行的冻结记录生成配置指定的 `report.md`、`report.json` 和可读取的 `ReportingResult`。读者应能看明白这次为什么无需修改、实际检查了什么、哪一项要求人工处理，以及从哪里核实。下一节点负责汇总并发布运行终态。
+**阶段为执行中，待 [PM-01 局部补修](#pm01)。** 本项接续 [W029 实物回读](W029-artifact-readback-validation.md#pm3-integration)，属于 M1 的 Stage 6。执行分支为 `codex/w030-stage6-run-reports`。目标是从同一次运行的冻结记录生成配置指定的 `report.md`、`report.json` 和可读取的 `ReportingResult`。读者应能看明白这次为什么无需修改、实际检查了什么、哪一项要求人工处理，以及从哪里核实。下一节点负责汇总并发布运行终态。
 
 格式和信息来源见[人读预期样张](W003/examples/report.expected.md)、[机读预期样张](W003/examples/report.expected.json)、[成功与失败合同](W003/contracts.md)、[样本输出配置](../../tests/fixtures/w003_m1/site_config.yaml)及[冻结验证策略](../../tests/fixtures/w003_m1/validation_policy.json)。架构依据为[§2.7](../architecture.md#27-stage-6artifact-export-与-validation)、[§10.6](../architecture.md#106-reportsvisualization-与-debug-artifacts)及[§11.11](../architecture.md#1111-export)。
 
@@ -23,3 +23,32 @@
 ## 执行交接
 
 A1 的两段实物样张和字段来源已在开发前提交独立复核。成功与验证失败各有公开报告入口，均绑定同一份 W029 验证结果。四种实际调用、两套报告、部分写入回执及逐项验证归入交接材料，供 PM 验收。[实施前方案](W030/plan.md) · [方案复核](W030/plan-review.md) · [实物与复现命令](W030/handoff.md) · [独立实物复核](W030/code-review.md)
+
+<a id="pm01"></a>
+
+## PM-01　部分已冻结的 W029 文本诊断无法生成失败报告
+
+PM 在交付提交 `10c9ad15d312136de4e02ebdefcb9c000d29e532` 用 Python 3.12.14 核验。产品、正式测试和打包配置与受测提交 `8775dd899e02bc644442f41b3550150e96802466` 相同。A3 的失败报告公开入口存在一项 P2 必须修正，修复后再合并。
+
+同一份第 0 版快照产生三套导出。在临时样本的 W028 写入端只改变 layout.json 中的一个文本值或键，三份 JSON 都由 ASCII 字节组成，每份的实测长度和 SHA-256 都匹配自己的清单。三次 W029 均完成了 11 项记录，指出 JSON 差异，汇总为 `reject`。每份 ValidationResult 都可从规范字节解码，携带原 `6.validation` 失败，再交给公开的 `report_failure`。
+
+| 写进导出 JSON 的差异 | W029 定位 | W030 实测 |
+| --- | --- | --- |
+| 版本字段写成含有效字符 📐 的错误值 | `/schema_version` | 两份 UTF-8 报告写成。回执可解码，机读报告中的 validation 与原记录相等。 |
+| 同一字段值含一个孤立的 UTF-16 高代理码位 U+D800，以 JSON 转义写入 | `/schema_version` | 抛出 `UnicodeEncodeError: surrogates not allowed`，未生成报告或 ReportingResult。 |
+| 一个额外键名中含同样的转义 | 指向该键的 JSON Pointer，码位也进入原 StageFailure 的位置 | 同一异常，两份报告和回执均缺失。 |
+
+这影响接续 W029 的失败诊断。W029 的规范字节已经能够无损保存这些文本，报告应能把诊断以可读转义展示，并保留可还原的原始证据。数据链和操作前后的仓库观测见[PM 实测](W030/pm01-results.json)。[公开复现](W030/pm01_text.py)使用临时站点、实际清单与公开 API。
+
+PM 另从交付目录对读正常和错误 CDL 的报告，核对了四份文件的摘要。新做的[同清单组合对照](W030/pm_same_manifest.py)先正常验证，再移走 GDS 重新验证。两次结论分别为 requires_review 和 reject。第二次占住 Markdown 路径，回执同时保留 `6.validation` 和 `6.reporting`，列出的 JSON 长度及摘要与磁盘一致。释放路径后重试补齐 Markdown，原报告 JSON 的 inode 和字节相同。执行侧 10 项新增、45 项受影响回归、138 文件 typing 和安装冒烟按受测身份采信；双解释器全量仍在 Stage 6 终态集成时执行。
+
+在仓库根目录使用带项目开发依赖的解释器复跑。修正后给第一条命令加 `--require-fixed`，应当三个案例都得到可读的报告及回执。
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W030/pm01_text.py
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W030/pm_same_manifest.py
+```
+
+### 补修交接
+
+> 在原 W030 分支修复 PM-01。保持 W029 冻结字节、摘要、原始位置和 reject 结论。人读报告对孤立码位给出清楚且可区分的转义；机读报告解码后要能还原原始 validation，ReportingResult 也要能编码、解码并保留原 StageFailure。三个案例均检查磁盘文件、长度和实际摘要。若另有真实的报告写入失败，回执继续分别说明上游验证和报告失败。复跑定向对照，请独立 reviewer 换一个文本位置或低代理码位从公开入口复验。保存证据和完整 SHA，推回原分支交 PM。
