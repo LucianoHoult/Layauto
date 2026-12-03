@@ -10,7 +10,7 @@ import pytest
 from docs.tasks.W027.example import publish_sample
 from docs.tasks.W028.example import stage_normal
 from layauto_v2 import pipeline
-from layauto_v2.domain.artifacts import ArtifactManifest
+from layauto_v2.domain.artifacts import ArtifactManifest, ExportError
 from layauto_v2.domain.publication import (
     ContentRef, FinalizePipelineRequest, PipelineResult, PublicationUnavailable, RunAttempt, RunRequest,
     Stage5Request,
@@ -155,6 +155,22 @@ def test_same_request_replays_after_published_capture_becomes_unavailable(closed
     repo._root = root
     assert pipeline.finalize_pipeline(repo, req).ref == repo.read_terminal(req.run_id).ref == winner.ref
     assert repo._root is root
+
+
+def test_export_failure_without_policy_receipts_can_close_with_missing_capture(closed):
+    repo, req, _, _ = closed
+    with pytest.raises(ExportError) as failed:
+        pipeline.export_core_artifacts(repo, req.run_id, '')
+    assert failed.value.code == 'InvalidPathToken'
+    request = FinalizePipelineRequest.from_closed(repo.load_attempt(req.run_id), idempotency_key='export-failed',
+                                                  export_error=failed.value)
+    contents = dict(repo._root.contents)
+    del contents[repo.load_checkpoint(req.run_id).tool_ref]
+    repo._root = replace(repo._root, contents=tuple(contents.items()))
+    result = pipeline.finalize_pipeline(repo, request)
+    assert result == repo.read_terminal(req.run_id) and result.deployment_disposition == 'reject'
+    assert result.policy_ref is result.validation_ref is result.reporting_ref is None
+    assert repo.read(result.failure_refs[0]).code == failed.value.code
 
 
 def test_mixed_observations_of_identical_manifest_never_install_a_root(closed):
