@@ -1,0 +1,45 @@
+{
+  "available": {
+    "published": true,
+    "terminal": "pipeline_result:pm-w031-policy:d4740fb403d58ee6078b2a7b4e63d3abd0060ed2cfd311d46040259cf4fdbe37",
+    "phase": "terminal",
+    "disposition": "requires_review",
+    "generation_delta": 1,
+    "replay_entries_delta": 1,
+    "same_key_replayed": true,
+    "policy_uri": "validation_policy.json",
+    "policy_sha256": "eb72ecf8a5b5c2e9796d6195cb3059b069a92488e3ec0fa44c192b1b3bc3b000",
+    "policy_capture": "tool_run:pm-w031-policy:8a096b6e9a67a33b626406cce38fc14fffffa98c7c903956ba537a94b704bd13",
+    "closure": "closure:pm-w031-policy:1bf76d2dffda4031d0da30cac2883b845187d0a480ec48bda7da00d336a202f8",
+    "validation": "validation:pm-w031-policy:9e720f0a1f023b998dadaaea774d6d0917ceb0a5ec5ae3d08161e5ad071d5250",
+    "checks": [
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "pass",
+      "deferred",
+      "deferred",
+      "deferred",
+      "deferred",
+      "deferred"
+    ],
+    "policy_source_read": "verified",
+    "production_acceptance": false
+  },
+  "missing": {
+    "published": false,
+    "conflict": "RefConflict",
+    "location": "unresolved content reference: tool_run:pm-w031-policy:8a096b6e9a67a33b626406cce38fc14fffffa98c7c903956ba537a94b704bd13",
+    "root_unchanged": true,
+    "phase": "stage5_closed"
+  },
+  "wrong-bytes": {
+    "published": false,
+    "conflict": "RefConflict",
+    "location": "tool_run:pm-w031-policy:8a096b6e9a67a33b626406cce38fc14fffffa98c7c903956ba537a94b704bd13: stored content digest mismatch",
+    "root_unchanged": true,
+    "phase": "stage5_closed"
+  }
+}

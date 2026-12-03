@@ -4,7 +4,7 @@
 
 ## 当前节点
 
-**W031 待 [PM-01 局部补修](tasks/W031-stage6-terminal-publication.md#pm01-policy)。** 正常终态及历史记录已核对。首次发布前若策略捕获记录缺失或损坏，当前仍会发布终态。执行分支为 `codex/w031-stage6-terminal-publication`；定向复验通过后再集成。
+**[W031 PM-01 已通过复验](tasks/W031-stage6-terminal-publication.md#pm02-retest)，进入 Stage 6 合并版阶段验证。** 正常终态可以查回本次策略原件，捕获缺失或损坏时保持 Stage 5 已关闭状态。
 
 **[W030 已验收并合入 main](tasks/W030-stage6-run-reports.md#pm3-integration)。** 两份报告和回执支持正常、验证失败以及部分写入后的重试。PM-01 已关闭。
 

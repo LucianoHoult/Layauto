@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为 PM 初验完成，待 [PM-01 局部补修](#pm01-policy)。** 属于 M1 的 Stage 6，承接 [W027 关闭记录](W027-no-change-closure.md)、[W028 核心清单](W028-core-artifact-export.md)、[W029 验证记录](W029-artifact-readback-validation.md) 与 [W030 运行报告](W030-stage6-run-reports.md#pm3-integration)。执行分支为 `codex/w031-stage6-terminal-publication`。交付目标是使调用方在单进程仓库中凭 run id 读到唯一的终态结果，并能沿引用核实为何需要人工复核、为何拒绝，以及哪些文件或记录已经生成。
+**阶段为 [PM-01 复验通过，待合并版阶段验证](#pm02-retest)。** 属于 M1 的 Stage 6，承接 [W027 关闭记录](W027-no-change-closure.md)、[W028 核心清单](W028-core-artifact-export.md)、[W029 验证记录](W029-artifact-readback-validation.md) 与 [W030 运行报告](W030-stage6-run-reports.md#pm3-integration)。执行分支为 `codex/w031-stage6-terminal-publication`。交付目标是使调用方在单进程仓库中凭 run id 读到唯一的终态结果，并能沿引用核实为何需要人工复核、为何拒绝，以及哪些文件或记录已经生成。
 
 | 验收项 | 观测与对照 |
 | --- | --- |
@@ -65,3 +65,11 @@ PYTHONPATH=.:tests/contracts python -B docs/tasks/W031/pm01/policy_probe.py --re
 独立 reviewer 让 `pm01-check` 复用 `pm01-layout` 的第 0 版快照，改选策略文件，并在生成回执后移走现场目录。本次捕获异常即拒绝；只有快照创建者的捕获异常时，本次运行仍凭自己的策略原件发布。健康发布后移走本次捕获，同键重试仍取回原终态。[独立复核](W031/pm01/reviewer.md) · [六组读回](W031/pm01/reviewer-results.json)
 
 定向合同另核 URI 不符、实际字节摘要不符及不引用策略的导出失败收口。补充测试提交 `db7d9d4` 与修复提交的产品树相同。工程收据列出受测提交、实际输出与复跑命令。Python 3.10/3.12 全量与 Stage 6 组合验证留在 PM 合并版。[检查记录](W031/pm01/repair-checks.txt)
+
+<a id="pm02-retest"></a>
+
+## PM2　合并前复验
+
+PM-01 关闭，可以合并。PM 在交付 `ae816f91b8e1c18083a68f1867b389730440b405` 上以 CPython 3.12.14 复跑原 `policy_probe.py --require-fixed`。正常时读到验证策略原件，6 项本地通过、5 项外部延期，结果为 `requires_review`，同键重试取得原引用。模拟本次捕获丢失和引用下字节损坏时，均返回含本次 `tool_run` 引用的 `RefConflict`，仍为 `stage5_closed`，仓库观测一致。[PM 三组实测](W031/pm01/pm-retest.json)
+
+已核对修正实现的产品树 `0dd8ba1b9625991ce3160f76e7cfe206a339388a` 及最终测试树 `47dd979378d166c0032dfd4086905661b17d4303`。首次发布从当前检查运行的 checkpoint 取捕获记录，验证来源后再安装指针；同键重放先查询原结果。按源码身份采信独立 reviewer 在另一组运行中的六组对照、开发侧 30 项定向检查和 142 个文件 typing。阶段验收在实际 main 合并提交上运行 Python 3.10／3.12 的全套用例及 Stage 6 实物组合。[独立读回](W031/pm01/reviewer.md) · [工程记录](W031/pm01/repair-checks.txt)
