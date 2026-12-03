@@ -73,3 +73,19 @@ PYTHONPATH=.:tests/contracts python -B docs/tasks/W031/pm01/policy_probe.py --re
 PM-01 关闭，可以合并。PM 在交付 `ae816f91b8e1c18083a68f1867b389730440b405` 上以 CPython 3.12.14 复跑原 `policy_probe.py --require-fixed`。正常时读到验证策略原件，6 项本地通过、5 项外部延期，结果为 `requires_review`，同键重试取得原引用。模拟本次捕获丢失和引用下字节损坏时，均返回含本次 `tool_run` 引用的 `RefConflict`，仍为 `stage5_closed`，仓库观测一致。[PM 三组实测](W031/pm01/pm-retest.json)
 
 已核对修正实现的产品树 `0dd8ba1b9625991ce3160f76e7cfe206a339388a` 及最终测试树 `47dd979378d166c0032dfd4086905661b17d4303`。首次发布从当前检查运行的 checkpoint 取捕获记录，验证来源后再安装指针；同键重放先查询原结果。按源码身份采信独立 reviewer 在另一组运行中的六组对照、开发侧 30 项定向检查和 142 个文件 typing。阶段验收在实际 main 合并提交上运行 Python 3.10／3.12 的全套用例及 Stage 6 实物组合。[独立读回](W031/pm01/reviewer.md) · [工程记录](W031/pm01/repair-checks.txt)
+
+<a id="pm03-integration"></a>
+
+## PM3　Stage 6 合并版阶段验证
+
+[PR #107](https://github.com/LucianoHoult/Layauto/pull/107) 实际合并提交为 `32e1e8c5415e6058acc65a9c98322b22399c555a`，完整 tree 为 `031f1bcf0e10794febc84d3c2f32b0b121e18846`，与 PM 接收树相同。
+
+PM 从实际样本文件建立两次运行。第一次按原图关闭、导出并验证，两份报告均可读，6 项本地通过、5 项外部延期，处置为 `requires_review`。第二次复用同一 v0 快照，通过真实文件触发一项 JSON 自一致性错误，同时占住必需机读报告路径。终态为 `reject`，可分别追到保留精确字段位置的 `6.validation` 和必需报告写入失败的 `6.reporting`；已写的人读报告摘要可复算。两次均用本次运行自己的策略捕获，各自对读三件实物，首发及同键重放后版图 head 保持原值。[两次终态实测](W031/integration/combination.json) · [组合探针](W031/integration/combination.py)
+
+在受测仓库根目录运行，使用具有项目开发依赖的 Python 3.12。
+
+```sh
+PYTHONPATH=.:tests/contracts python -B docs/tasks/W031/integration/combination.py
+```
+
+Python 3.10.22、3.12.14 各在独立干净的合并版 checkout 收集到 2,263 项。全量运行中，阶段验收待两份正式结果。
