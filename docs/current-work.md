@@ -4,7 +4,7 @@
 
 ## 当前节点
 
-**当前派发 [W031 运行终态发布与读回](tasks/W031-stage6-terminal-publication.md)。** 执行分支为 `codex/w031-stage6-terminal-publication`。调用方将能按 run id 读取唯一的最终结论，沿引用查回实际通过、延期及失败的环节。
+**W031 待 [PM-01 局部补修](tasks/W031-stage6-terminal-publication.md#pm01-policy)。** 正常终态及历史记录已核对。首次发布前若策略捕获记录缺失或损坏，当前仍会发布终态。执行分支为 `codex/w031-stage6-terminal-publication`；定向复验通过后再集成。
 
 **[W030 已验收并合入 main](tasks/W030-stage6-run-reports.md#pm3-integration)。** 两份报告和回执支持正常、验证失败以及部分写入后的重试。PM-01 已关闭。
 
