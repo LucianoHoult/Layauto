@@ -4,7 +4,9 @@
 
 ## 当前节点
 
-**[W031 PM-01 已通过复验](tasks/W031-stage6-terminal-publication.md#pm02-retest)，进入 Stage 6 合并版阶段验证。** 正常终态可以查回本次策略原件，捕获缺失或损坏时保持 Stage 5 已关闭状态。
+**当前派发 [W032 M1 无修改闭环里程碑核验](tasks/W032-m1-no-change-acceptance.md)。** 从真实输入跟读一次 synthetic 交付，逐项核对 M1 退出条件、已知限制和进入 M2 所缺资料。执行分支为 `codex/w032-m1-no-change-acceptance`。
+
+**[W031 和 Stage 6 合并版阶段验证已验收](tasks/W031-stage6-terminal-publication.md#pm03-integration)。** PM-01 已关闭。Python 3.10／3.12 各通过 2,263 项正式用例。两次真实输入运行分别读回 `requires_review` 和保留验证、报告两项原因的 `reject`，同键重放返回原引用。
 
 **[W030 已验收并合入 main](tasks/W030-stage6-run-reports.md#pm3-integration)。** 两份报告和回执支持正常、验证失败以及部分写入后的重试。PM-01 已关闭。
 

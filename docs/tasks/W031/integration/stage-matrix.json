@@ -1,0 +1,41 @@
+{
+  "merge_commit": "32e1e8c5415e6058acc65a9c98322b22399c555a",
+  "tree": "031f1bcf0e10794febc84d3c2f32b0b121e18846",
+  "scope": "tests/",
+  "interpreters": {
+    "310": {
+      "interpreter": "Python 3.10.22 (main, Oct  3 2026, 01:32:06) [Clang 22.1.3 ]",
+      "tests": 2263,
+      "subtests": 8,
+      "seconds": 12055.49,
+      "summary": "2263 passed, 8 subtests passed in 12054.72s (3:20:54)"
+    },
+    "312": {
+      "interpreter": "Python 3.12.14 (main, Aug 25 2026, 14:00:49) [Clang 22.1.3 ]",
+      "tests": 2263,
+      "subtests": 8,
+      "seconds": 8737.6,
+      "summary": "2263 passed, 8 subtests passed in 8736.99s (2:25:36)"
+    }
+  },
+  "ordered_collection_sha256": "cc9c72f4d4cb05131879d4dab0128504380ac06957c227cbf4b6ce905c8bdf0b",
+  "archive_sha256": "4c970289cb380ccb838891a1fcc1fbdb3849fe9ed4cc8ee68449d7f73880eaff",
+  "files_sha256": {
+    "310/collection.log": "2c167d56b500b8ba78ad6d00bc06601114104a2a79e19bc8d16fa78a08f70415",
+    "310/packages.txt": "96bbd8b0501fc166dd831e56f9329797586766d2ab22c4ee87aeda2aaa9cd073",
+    "310/pytest.log": "6833836a89a8d14e46e6ad52d6c313a7b6632501524129678ee946f2274a32b3",
+    "310/python.txt": "17c163644c600c33fbc27ca3e7dfca93ba2a2c75b3407c319844c1fa1397a853",
+    "310/run.json": "1076269d45b7618a3f940100127dd27a5fb72136894d947142999ad21986a0a2",
+    "312/collection.log": "329f7a97cc4893025d34acffbcf26230cdaec845393b77d0be3c1303cf59b158",
+    "312/packages.txt": "5fd1aed7e73aa2d782d2d817f2480184901769095b454e484fed25e39739c14f",
+    "312/pytest.log": "961e04be4c4c6028ddd355946c50b6eb81c9d871cc000a75c16eaea1cd01ac04",
+    "312/python.txt": "1136b347106711865de4555f802cbe2530f9f9a0802157234e7d833ee0465278",
+    "312/run.json": "b4b0a2bc4a78bb8a4a72ab9159ec03ddc350d066750e8bb56527949355d87e2c",
+    "check_matrix.py": "fd61a8fbfc998128728f312f78099031307c4973b7b31809542ddd81f4454d37",
+    "combination.json": "a090460359cf29ebacf10b762b7591caac43453696c09c08b38b8b1d3210769d",
+    "combination.py": "ee8f4467265c0b5be23a8e472d094742ecad58b696253a0491e434ba46c0794f",
+    "merge.txt": "bafd3bb440ff2d881d00b8a4e353b7a3ec4134583b5772277671563978778e6d",
+    "run.py": "149bf092517073f2963bc3f811d0ecab16027df516c1d43ada326b5b5b9d5d8b",
+    "tree.txt": "aeb9b326c656cc356819c5b01fb1d109e844d8d97fad08e3621bcbc4ee7094b5"
+  }
+}

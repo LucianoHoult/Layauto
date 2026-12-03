@@ -2,7 +2,7 @@
 
 ## 任务要求（PM）
 
-**阶段为 [PM-01 复验通过，待合并版阶段验证](#pm02-retest)。** 属于 M1 的 Stage 6，承接 [W027 关闭记录](W027-no-change-closure.md)、[W028 核心清单](W028-core-artifact-export.md)、[W029 验证记录](W029-artifact-readback-validation.md) 与 [W030 运行报告](W030-stage6-run-reports.md#pm3-integration)。执行分支为 `codex/w031-stage6-terminal-publication`。交付目标是使调用方在单进程仓库中凭 run id 读到唯一的终态结果，并能沿引用核实为何需要人工复核、为何拒绝，以及哪些文件或记录已经生成。
+**阶段为 [PM 已验收，Stage 6 合并版组合与双解释器回归均通过](#pm03-integration)。** 属于 M1 的 Stage 6，承接 [W027 关闭记录](W027-no-change-closure.md)、[W028 核心清单](W028-core-artifact-export.md)、[W029 验证记录](W029-artifact-readback-validation.md) 与 [W030 运行报告](W030-stage6-run-reports.md#pm3-integration)。执行分支为 `codex/w031-stage6-terminal-publication`。交付目标是使调用方在单进程仓库中凭 run id 读到唯一的终态结果，并能沿引用核实为何需要人工复核、为何拒绝，以及哪些文件或记录已经生成。
 
 | 验收项 | 观测与对照 |
 | --- | --- |
@@ -88,4 +88,13 @@ PM 从实际样本文件建立两次运行。第一次按原图关闭、导出�
 PYTHONPATH=.:tests/contracts python -B docs/tasks/W031/integration/combination.py
 ```
 
-Python 3.10.22、3.12.14 各在独立干净的合并版 checkout 收集到 2,263 项。全量运行中，阶段验收待两份正式结果。
+两个解释器在各自干净的合并版 checkout 上完整运行 `tests/`，逐项核对有序收集清单、实际通过的测试 ID 和子测试。两份清单与全部通过记录一致。
+
+| 实际集成环境 | 正式用例通过 | 子测试通过 | 完整运行耗时 |
+| --- | ---: | ---: | ---: |
+| Python 3.10.22 | 2,263 | 8 | 12,055.49 秒 |
+| Python 3.12.14 | 2,263 | 8 | 8,737.60 秒 |
+
+[矩阵摘要与文件哈希](W031/integration/stage-matrix.json) · [完整日志、命令、环境及组合实测](W031/integration/stage-matrix.tar.gz)
+
+PM 验收 W031 及单进程、synthetic、无修改路径的 Stage 6 集成。五项外部检查仍为延期，正常终态要求人工复核。下一节点 [W032](W032-m1-no-change-acceptance.md) 对照路线图清点整个 M1 退出条件和 M2 依赖。
