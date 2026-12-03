@@ -695,7 +695,7 @@ class PublicationRepository:
 
     @classmethod
     def _terminal_base(cls, root: _Root, request: FinalizePipelineRequest) -> tuple[
-            RunAttempt, AuditBinding, BaselineSnapshot, FrozenMap]:
+            RunAttempt, AuditBinding, BaselineSnapshot, FrozenMap, ContentRef]:
         attempt = cls._attempt(root, request.run_id)
         if attempt.phase != 'stage5_closed':
             raise RepositoryConflict('TransitionConflict', f'{request.run_id}: expected stage5_closed, found {attempt.phase}')
@@ -719,7 +719,21 @@ class PublicationRepository:
         if (checkpoint.outcome != 'inputs_ready' or inputs is None
                 or digest(snapshot.binding) != context.binding_digest or digest(inputs) != snapshot.binding['value_digest']):
             raise RepositoryConflict('BindingConflict', f'{context.checkpoint_ref.id}: inconsistent frozen input binding')
-        return attempt, binding, snapshot, inputs
+        return attempt, binding, snapshot, inputs, checkpoint.tool_ref
+
+    @classmethod
+    def _verify_policy_capture(cls, root: _Root, tool_ref: ContentRef, policy_ref: SourceRef) -> None:
+        try:
+            capture = cls._typed_record(root, tool_ref, ToolRunResult)
+        except ValueError as exc:
+            raise RepositoryConflict('RefConflict', f'{tool_ref.id}: invalid policy capture: {exc}') from exc
+        source = next((source for source in capture.sources if source.uri == policy_ref.uri), None)
+        if source is None:
+            raise RepositoryConflict('RefConflict', f'{tool_ref.id}: missing captured policy {policy_ref.uri}')
+        # Decoding SourceFile computes sha256 from its stored bytes.
+        if source.sha256 != policy_ref.sha256:
+            raise RepositoryConflict('RefConflict', f'{tool_ref.id}: {policy_ref.uri} has SHA-256 {source.sha256}, '
+                                                   f'expected {policy_ref.sha256}')
 
     @classmethod
     def _terminal_closure(cls, root: _Root, closure_ref: ContentRef, binding: AuditBinding) -> tuple[
@@ -760,7 +774,7 @@ class PublicationRepository:
             replay = self._terminal_replay(root, request)
             if replay is not None:
                 return replay
-            attempt, binding, snapshot, inputs = self._terminal_base(root, request)
+            attempt, binding, snapshot, inputs, tool_ref = self._terminal_base(root, request)
             record, record_ref, failures = self._terminal_closure(root, request.closure_ref, binding)
             contents = dict(root.contents)
             policy_ref = None
@@ -784,6 +798,8 @@ class PublicationRepository:
                     manifest, validation, reporting = bind_stage6(request, record_ref, record, inputs, snapshot)
                 except TerminalBindingError as exc:
                     raise RepositoryConflict('BindingConflict', str(exc)) from exc
+                policy_ref = validation.policy_ref
+                self._verify_policy_capture(root, tool_ref, policy_ref)
                 manifest_ref = self._put(contents, manifest)
                 validation_ref = self._put(contents, validation)
                 reporting_ref = self._put(contents, reporting)
@@ -792,7 +808,6 @@ class PublicationRepository:
                 if reporting.disposition not in ('requires_review', 'reject'):
                     raise RepositoryConflict('BindingConflict', 'unsupported deployment disposition')
                 disposition = reporting.disposition
-                policy_ref = validation.policy_ref
 
             head_status: Literal['current', 'superseded'] = (
                 'current' if dict(root.heads).get(request.lineage_id) == binding.head_ref else 'superseded')

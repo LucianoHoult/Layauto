@@ -17,6 +17,7 @@ from layauto_v2.domain.publication import (
 )
 from layauto_v2.domain.publication_codec import content_ref, decode_record, encode_record
 from layauto_v2.repository import PublicationRepository, RepositoryConflict
+from layauto_v2.validation import ValidationResult
 from w023_cases import capture
 
 
@@ -85,6 +86,75 @@ def complete(repo, req, disposition):
     pointers = [ref for ref in repo.snapshot().content_refs if ref.kind == 'pipeline_result' and ref.run_id == req.run_id]
     assert pointers == [result.ref]
     return result
+
+
+def refused_policy_capture(repo, req, tool_ref):
+    root = repo._root
+    message = conflict('RefConflict', pipeline.finalize_pipeline, repo, req)
+    assert tool_ref.id in message and repo._root is root
+    assert repo.load_attempt(req.run_id).phase == 'stage5_closed'
+    assert repo.read_terminal(req.run_id) is None and repo.replay_terminal(req) is None
+    return message
+
+
+@pytest.mark.parametrize('fault', ['missing', 'corrupt'])
+def test_terminal_requires_readable_checking_run_capture(closed, fault):
+    repo, req, _, _ = closed
+    checkpoint = repo.load_checkpoint(req.run_id)
+    contents = dict(repo._root.contents)
+    if fault == 'missing':
+        del contents[checkpoint.tool_ref]
+    else:
+        contents[checkpoint.tool_ref] = contents[checkpoint.ref]
+    repo._root = replace(repo._root, contents=tuple(contents.items()))
+    refused_policy_capture(repo, req, checkpoint.tool_ref)
+
+
+@pytest.mark.parametrize('fault', ['wrong-uri', 'different-bytes'])
+def test_terminal_checks_selected_source_uri_and_byte_digest(closed, monkeypatch, fault):
+    repo, req, _, _ = closed
+    policy = ValidationResult.from_bytes(req.validation_bytes).policy_ref
+    checkpoint = repo.load_checkpoint(req.run_id)
+    capture = repo.read(checkpoint.tool_ref)
+    original, = (s for s in capture.sources if s.uri == policy.uri)
+    changed = (replace(original, uri=original.uri + '.copy') if fault == 'wrong-uri'
+               else replace(original, data=original.data + b'\n'))
+    events = []
+    for event in capture.events:
+        if event.operation == 'read' and event.uri == original.uri:
+            if fault == 'wrong-uri':
+                event = replace(event, uri=changed.uri, path=event.path + '.copy')
+            else:
+                event = replace(event, sha256=changed.sha256)
+        events.append(event)
+    alternative = replace(capture, events=tuple(events),
+                          sources=tuple(changed if s == original else s for s in capture.sources))
+    contents = dict(repo._root.contents)
+    tool_ref = repo._put(contents, alternative)
+    checkpoint_ref = repo._put(contents, replace(checkpoint, tool_ref=tool_ref))
+    repo._root = replace(repo._root, contents=tuple(contents.items()))
+
+    # Redirect just checkpoint selection. Both replacement records pass the real content-addressed reader.
+    original_checkpoint_ref = checkpoint.ref
+    read = repo._read
+
+    def select_checkpoint(root, ref):
+        return read(root, checkpoint_ref if ref == original_checkpoint_ref else ref)
+
+    monkeypatch.setattr(PublicationRepository, '_read', staticmethod(select_checkpoint))
+    assert policy.uri in refused_policy_capture(repo, req, tool_ref)
+
+
+def test_same_request_replays_after_published_capture_becomes_unavailable(closed):
+    repo, req, _, _ = closed
+    tool_ref = repo.load_checkpoint(req.run_id).tool_ref
+    winner = pipeline.finalize_pipeline(repo, req)
+    contents = dict(repo._root.contents)
+    del contents[tool_ref]
+    root = replace(repo._root, contents=tuple(contents.items()))
+    repo._root = root
+    assert pipeline.finalize_pipeline(repo, req).ref == repo.read_terminal(req.run_id).ref == winner.ref
+    assert repo._root is root
 
 
 def test_mixed_observations_of_identical_manifest_never_install_a_root(closed):
