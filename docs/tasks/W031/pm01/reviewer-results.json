@@ -1,0 +1,54 @@
+{
+  "snapshot": "snapshot:pm01-layout:cf6e3fac10ed7a36cf8757b43c0b2f0d8671441f700f95a075efa973cb6ec4f6",
+  "creator_capture": "tool_run:pm01-layout:812b13c1f4a789c3c7c91b39b11189ea0df955b961f5e88aff4ec89d21653895",
+  "checking_capture": "tool_run:pm01-check:2b4bff3ea63fa1f9e8610022ee92f1dd649d9e91a20eeeff8101625592714595",
+  "policy_uri": "review-validation.json",
+  "policy_actual_sha256": "474912429fc7241216ee6e4338ae4677057b764920e40bace343263e37569caf",
+  "cases": {
+    "intact": {
+      "terminal": "pipeline_result:pm01-check:70ae2287c65dbe74244e6f5bb71f6aea2329782d96c2fb8f947266787639223a",
+      "disposition": "requires_review",
+      "policy_from_run": "pm01-check",
+      "policy_bytes": 3611,
+      "generation_delta": 1,
+      "replay_entries_delta": 1,
+      "same_key_replayed": true
+    },
+    "checker_removed_after_publication": {
+      "replay": "pipeline_result:pm01-check:70ae2287c65dbe74244e6f5bb71f6aea2329782d96c2fb8f947266787639223a",
+      "root_unchanged": true
+    },
+    "checker_missing": {
+      "conflict": "RefConflict",
+      "location": "unresolved content reference: tool_run:pm01-check:2b4bff3ea63fa1f9e8610022ee92f1dd649d9e91a20eeeff8101625592714595",
+      "phase": "stage5_closed",
+      "terminal": null,
+      "root_unchanged": true
+    },
+    "checker_substituted_by_creator": {
+      "conflict": "RefConflict",
+      "location": "tool_run:pm01-check:2b4bff3ea63fa1f9e8610022ee92f1dd649d9e91a20eeeff8101625592714595: stored content digest mismatch",
+      "phase": "stage5_closed",
+      "terminal": null,
+      "root_unchanged": true
+    },
+    "creator_missing": {
+      "terminal": "pipeline_result:pm01-check:70ae2287c65dbe74244e6f5bb71f6aea2329782d96c2fb8f947266787639223a",
+      "disposition": "requires_review",
+      "policy_from_run": "pm01-check",
+      "policy_bytes": 3611,
+      "generation_delta": 1,
+      "replay_entries_delta": 1,
+      "same_key_replayed": true
+    },
+    "creator_substituted_by_checker": {
+      "terminal": "pipeline_result:pm01-check:70ae2287c65dbe74244e6f5bb71f6aea2329782d96c2fb8f947266787639223a",
+      "disposition": "requires_review",
+      "policy_from_run": "pm01-check",
+      "policy_bytes": 3611,
+      "generation_delta": 1,
+      "replay_entries_delta": 1,
+      "same_key_replayed": true
+    }
+  }
+}

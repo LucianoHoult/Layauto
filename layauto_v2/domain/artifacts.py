@@ -54,6 +54,10 @@ class ArtifactManifest:
     marker_meaning: str = 'complete_addressable_export_set'
     durability_profile: str = 'local_filesystem_best_effort'
 
+    @property
+    def kind(self) -> Literal['manifest']:
+        return 'manifest'
+
     def __post_init__(self) -> None:
         if (self.schema_version != 'layauto-artifact-manifest/1'
                 or self.durability_profile != 'local_filesystem_best_effort'

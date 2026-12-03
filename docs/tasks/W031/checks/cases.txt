@@ -1,0 +1,26 @@
+Python 3.12.14
+Product and contract test files match 54bfa82bc9d4f1aa8b1f009299d884c7fe73410f.
+Example during these observations (SHA-256) 5e77539920620f4db5a347fdb16c2266a75e0dd88f317f97e6d0a8e591cb7c2c
+The committed example adds an explicit check for Stage6PipelineResult before readback.
+The installed-wheel smoke runs that example, including the additional assertion.
+
+From the repository root, using a fresh, empty directory as --basetemp
+python -B -m pytest -p no:cacheprovider -q --durations=3 --basetemp=/workspace/work/w031-cases-v1 tests/contracts/test_w031_terminal.py
+
+..........                                                               [100%]
+============================= slowest 3 durations ==============================
+391.33s setup    tests/contracts/test_w031_terminal.py::test_terminal_evidence_for_complete_manifest[normal-expected_counts0-expected_failures0-report_files0]
+
+(2 durations < 0.005s hidden.  Use -vv to show these durations.)
+10 passed in 391.70s (0:06:31)
+
+Reader results saved in ../sample/ from this invocation
+normal   terminal / requires_review   none
+wrong-cdl   terminal / reject   SELF_CONSISTENCY_VIOLATION
+missing-gds   terminal / reject   REQUIRED_READER_ERROR
+report-failure   terminal / reject   REQUIRED_REPORT_WRITE_FAILED
+both-failures   terminal / reject   REQUIRED_READER_ERROR, REQUIRED_REPORT_WRITE_FAILED
+stage4   terminal / reject   UnsupportedTargetAxis
+stage5   terminal / reject   RuleViolation
+freeze-failure   terminal / reject   RunRecordFreezeFailure
+export-failure   terminal / reject   OutputCoordinateNotRepresentable

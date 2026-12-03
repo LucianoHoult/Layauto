@@ -3,22 +3,29 @@ from __future__ import annotations
 
 import re
 from dataclasses import InitVar, dataclass, field
-from typing import Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, TypeAlias, Union
 
 from .codec import FrozenMap, digest, freeze_map
 from .evidence import EvidenceRecord, SourceFile, SourceRef
 from .results import EvidenceIssue, ParseResult
 
+if TYPE_CHECKING:
+    from .artifacts import ArtifactManifest, ExportError
+    from .validation_result import ValidationFailure, ValidationResult
+    from .reporting_result import ReportingFailure, ReportingResult
+
 VERSION = 'layauto-precontext/1'
 STAGE5_VERSION = 'layauto-stage5/1'
+STAGE6_VERSION = 'layauto-terminal/1'
 ContentKind: TypeAlias = Literal['request', 'attempt', 'tool_run', 'parse', 'evidence',
                                   'stage_failure', 'checkpoint', 'run_record',
                                   'closure', 'pipeline_result', 'snapshot', 'target_intent',
                                   'initialization_event', 'state_head', 'sealed_context',
-                                  'planning_audit', 'rule_audit']
+                                  'planning_audit', 'rule_audit', 'manifest', 'validation', 'reporting']
 KINDS = ('request', 'attempt', 'tool_run', 'parse', 'evidence', 'stage_failure',
          'checkpoint', 'run_record', 'closure', 'pipeline_result', 'snapshot', 'target_intent',
-         'initialization_event', 'state_head', 'sealed_context', 'planning_audit', 'rule_audit')
+         'initialization_event', 'state_head', 'sealed_context', 'planning_audit', 'rule_audit',
+         'manifest', 'validation', 'reporting')
 FailureCategory: TypeAlias = Literal['read', 'config', 'parse', 'unsupported', 'binding',
                                      'internal', 'interrupted', 'run_record_freeze', 'planning', 'constraint']
 
@@ -176,8 +183,10 @@ class RunAttempt:
         if type(self.request) is not RunRequest:
             raise ValueError('attempt requires RunRequest')
         _revision(self.revision)
-        if self.phase in ('sealed_open', 'stage5_closed'):
-            version = BASELINE_VERSION if self.phase == 'sealed_open' else STAGE5_VERSION
+        stage6_terminal = self.phase == 'terminal' and self.schema_version == STAGE6_VERSION
+        if self.phase in ('sealed_open', 'stage5_closed') or stage6_terminal:
+            version = {'sealed_open': BASELINE_VERSION, 'stage5_closed': STAGE5_VERSION,
+                       'terminal': STAGE6_VERSION}[self.phase]
             if self.schema_version != version or self.context_ref is None or self.checkpoint_ref is None:
                 raise ValueError('sealed attempt requires its version, checkpoint and context')
             _ref(self.context_ref, self.run_id, ('sealed_context',))
@@ -187,11 +196,11 @@ class RunAttempt:
             _version(self.schema_version)
             if self.context_ref is not None:
                 raise ValueError('unexpected sealed context')
-        if (self.phase == 'stage5_closed') != (self.closure_ref is not None):
+        if (self.phase == 'stage5_closed' or stage6_terminal) != (self.closure_ref is not None):
             raise ValueError('Stage 5 phase/closure pointer mismatch')
         if self.closure_ref is not None:
             _ref(self.closure_ref, self.run_id, ('closure',))
-            if self.revision < 3:
+            if self.revision < (4 if stage6_terminal else 3):
                 raise ValueError('Stage 5 closure must follow context seal')
         if self.phase not in ('unsealed', 'sealed_open', 'stage5_closed', 'terminal'):
             raise ValueError('unsupported attempt phase')
@@ -536,7 +545,7 @@ class PipelineResult:
     run_id: str
     closure_ref: ContentRef
     lifecycle_status: Literal['terminal'] = 'terminal'
-    deployment_disposition: Literal['reject'] = 'reject'
+    deployment_disposition: Literal['reject', 'requires_review'] = 'reject'
     schema_version: str = VERSION
     kind: Literal['pipeline_result'] = field(default='pipeline_result', init=False)
 
@@ -1004,6 +1013,121 @@ class Stage5FreezeFailureClosure:
                 raise ValueError('freeze failure must retain the separate original failure')
 
 
+@dataclass(frozen=True, slots=True)
+class CoreExportFailure:
+    """Observed W028 failure on a closed run, frozen before terminal publication."""
+    run_id: str
+    closure_ref: ContentRef
+    run_record_ref: ContentRef
+    final_snapshot_ref: ContentRef
+    code: str
+    location: str
+    reason: str
+    stage: Literal['6.export'] = field(default='6.export', init=False)
+    category: Literal['export'] = field(default='export', init=False)
+    kind: Literal['stage_failure'] = field(default='stage_failure', init=False)
+
+    def __post_init__(self) -> None:
+        _ref(self.closure_ref, self.run_id, ('closure',))
+        _ref(self.run_record_ref, self.run_id, ('run_record',))
+        if self.final_snapshot_ref.kind != 'snapshot':
+            raise ValueError('export failure requires the closed snapshot')
+        if not all(type(v) is str and v for v in (self.code, self.location, self.reason)):
+            raise ValueError('export failure requires its code, location and reason')
+
+
+@dataclass(frozen=True, slots=True)
+class FinalizePipelineRequest:
+    """An exact, replayable request. Stage 6 inputs retain their original wire bytes."""
+    run_id: str
+    lineage_id: str
+    expected_revision: int
+    closure_ref: ContentRef
+    idempotency_key: str
+    manifest_bytes: bytes | None = None
+    validation_bytes: bytes | None = None
+    reporting_bytes: bytes | None = None
+    export_failure: CoreExportFailure | None = None
+
+    def __post_init__(self) -> None:
+        for name in ('run_id', 'lineage_id', 'idempotency_key'):
+            _text(getattr(self, name), name)
+        _revision(self.expected_revision)
+        _ref(self.closure_ref, self.run_id, ('closure',))
+        receipts = (self.manifest_bytes, self.validation_bytes, self.reporting_bytes)
+        if any(raw is not None for raw in receipts) and (
+                not all(type(raw) is bytes for raw in receipts) or self.export_failure is not None):
+            raise ValueError('finalization requires all three frozen receipts or an earlier failure')
+        if self.export_failure is not None and type(self.export_failure) is not CoreExportFailure:
+            raise ValueError('expected a frozen core export failure')
+
+    @classmethod
+    def from_closed(cls, attempt: RunAttempt, *, idempotency_key: str, manifest: ArtifactManifest | None = None,
+                    validation: ValidationResult | None = None, reporting: ReportingResult | None = None,
+                    export_error: ExportError | None = None) -> FinalizePipelineRequest:
+        if attempt.phase != 'stage5_closed' or attempt.closure_ref is None:
+            raise ValueError('finalization request requires a Stage 5 closed attempt')
+        failure = None
+        if export_error is not None:
+            if (export_error.closure_ref is None or export_error.run_record_ref is None
+                    or export_error.final_snapshot_ref is None or export_error.stage_failure_ref is not None):
+                raise ValueError('core export failure must identify the closed record and snapshot')
+            failure = CoreExportFailure(export_error.run_record_ref.run_id, export_error.closure_ref,
+                                        export_error.run_record_ref, export_error.final_snapshot_ref,
+                                        export_error.code, export_error.location, export_error.reason)
+        return cls(attempt.run_id, attempt.request.lineage_id, attempt.revision, attempt.closure_ref, idempotency_key,
+                   manifest.to_bytes() if manifest is not None else None,
+                   validation.to_bytes() if validation is not None else None,
+                   reporting.to_bytes() if reporting is not None else None, failure)
+
+    @property
+    def digest(self) -> str:
+        from .publication_codec import record_digest
+        return record_digest(self)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Stage6PipelineResult(PipelineResult):
+    """The run pointer and immutable receipts selected by one terminal switch."""
+    lineage_id: str
+    head_status_at_finalization: Literal['current', 'superseded']
+    final_snapshot_ref: ContentRef
+    run_record_ref: ContentRef | None
+    manifest_ref: ContentRef | None = None
+    validation_ref: ContentRef | None = None
+    reporting_ref: ContentRef | None = None
+    failure_refs: tuple[ContentRef, ...] = ()
+    policy_ref: SourceRef | None = None
+    ordered_commit_ids: tuple[ContentRef, ...] = ()
+    durability_profile: Literal['process_local'] = 'process_local'
+    schema_version: str = STAGE6_VERSION
+
+    def __post_init__(self) -> None:
+        _text(self.run_id, 'run id')
+        _text(self.lineage_id, 'lineage id')
+        _ref(self.closure_ref, self.run_id, ('closure',))
+        if (self.schema_version != STAGE6_VERSION or self.lifecycle_status != 'terminal'
+                or self.durability_profile != 'process_local' or self.ordered_commit_ids != ()
+                or self.head_status_at_finalization not in ('current', 'superseded')
+                or self.final_snapshot_ref.kind != 'snapshot'):
+            raise ValueError('invalid Stage 6 terminal identity')
+        if self.run_record_ref is not None:
+            _ref(self.run_record_ref, self.run_id, ('run_record',))
+        _refs(self, 'failure_refs', self.run_id, ('stage_failure',))
+        expected = 'reject' if self.failure_refs else 'requires_review'
+        if self.deployment_disposition != expected:
+            raise ValueError('terminal disposition differs from the frozen failures')
+        receipts = (self.manifest_ref, self.validation_ref, self.reporting_ref)
+        if any(ref is not None for ref in receipts) or not self.failure_refs:
+            if self.run_record_ref is None or type(self.policy_ref) is not SourceRef or not self.policy_ref.sha256:
+                raise ValueError('Stage 6 receipts require the closed RunRecord and validation policy')
+            for ref, kind in zip(receipts, ('manifest', 'validation', 'reporting'), strict=True):
+                if ref is None:
+                    raise ValueError(f'missing terminal {kind} receipt')
+                _ref(ref, self.run_id, (kind,))
+
+
 Stage5Closure: TypeAlias = WithRunRecordClosure | RunRecordFreezeFailureClosure | Stage5RecordClosure | Stage5FreezeFailureClosure
-Content: TypeAlias = RunRequest | RunAttempt | ToolRunResult | ParseAudit | EvidenceAudit | StageFailure | InputCheckpoint | RunRecord | Stage5Closure | PipelineResult | BaselineSnapshot | BaselineTarget | InitializationEvent | StateHead | SealedContext | PlanningAudit | RuleAudit | Stage5RunRecord
-WireRecord: TypeAlias = Content | Selection | ContentRef | ExceptionCause | AcquisitionEvent | FinalizeFailureRequest | InputsReady | PublicationUnavailable | SourceFile | SourceRef | EvidenceRecord | EvidenceIssue | ParseResult | Stage2Request | Stage5Request | AuditBinding | AuditIssue
+Content: TypeAlias = Union[RunRequest | RunAttempt | ToolRunResult | ParseAudit | EvidenceAudit | StageFailure | InputCheckpoint | RunRecord | Stage5Closure | PipelineResult | BaselineSnapshot | BaselineTarget | InitializationEvent | StateHead | SealedContext | PlanningAudit | RuleAudit | Stage5RunRecord | CoreExportFailure,
+                           'ArtifactManifest', 'ValidationResult', 'ReportingResult', 'ValidationFailure', 'ReportingFailure']
+WireRecord: TypeAlias = Content | Selection | ContentRef | ExceptionCause | AcquisitionEvent | FinalizeFailureRequest | InputsReady | PublicationUnavailable | SourceFile | SourceRef | EvidenceRecord | EvidenceIssue | ParseResult | Stage2Request | Stage5Request | AuditBinding | AuditIssue | FinalizePipelineRequest

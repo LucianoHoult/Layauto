@@ -1,0 +1,43 @@
+{
+  "run_id": "w031-stage4",
+  "terminal": "pipeline_result:w031-stage4:003d77ae8d4f6422929d8ff332cf6c957f3a76ed40005952becd70d7f83cfcfe",
+  "lifecycle_status": "terminal",
+  "deployment_disposition": "reject",
+  "closure": "closure:w031-stage4:ca9e5fdde63986052b8471c3429ad53fb337e309f89f823cdce26feaaffc1944",
+  "closure_kind": "with_run_record",
+  "head_status": "current",
+  "run_record": {
+    "ref": "run_record:w031-stage4:7836e8fe182d3cb7fbb146519e1261e993e7cd600fa287e122a0f3581ba7cb68",
+    "status": "sealed_no_publication"
+  },
+  "snapshot": {
+    "ref": "snapshot:w031-stage4:d1653b4e3b38f33b80725462b2e091140a40483cc95c753d141796d71f801878",
+    "version": 0
+  },
+  "eco_commits": [],
+  "audits": [
+    "planning_audit:w031-stage4:fcfd16ebfa9e31fcadd018dbba9f6039d592d8286968380b967fa9e315719664"
+  ],
+  "failures": [
+    {
+      "ref": "stage_failure:w031-stage4:60c40248840644ad79b98072b799f34c6ddb4d2328ea8285731baac5a16429da",
+      "stage": "stage4",
+      "code": "UnsupportedTargetAxis",
+      "reason": "MN0.channel_length requires resize:channel_length",
+      "locations": [
+        {
+          "uri": "source.cdl",
+          "sha256": "c71f40728a979c918e083b924a3045cf53bece51dd837f9ae2834cf242776fa4",
+          "field": null,
+          "line": 3,
+          "column": 39,
+          "byte_offset": 143,
+          "record_index": null
+        }
+      ],
+      "completed": [
+        "planning_audit:w031-stage4:fcfd16ebfa9e31fcadd018dbba9f6039d592d8286968380b967fa9e315719664"
+      ]
+    }
+  ]
+}

@@ -137,11 +137,11 @@ def test_create_stable_identity_response_loss_and_operation_replay_precede_phase
 ])
 def test_unsupported_first_create_guards_leave_no_attempt_or_content(change, code):
     repository = PublicationRepository()
+    before = repository.snapshot()
     conflict(code, repository.create_attempt, request(**change))
-    assert repository.snapshot().generation == 0
-    assert not repository.snapshot().content_refs
-    for unavailable in ('append_partial', 'finalize_pipeline'):
-        assert not hasattr(repository, unavailable)
+    conflict('MissingAttempt', repository.read_terminal, 'run')
+    assert repository.snapshot() == before
+    assert not hasattr(repository, 'append_partial')
 
 
 def test_same_run_different_create_key_and_different_digest_conflict():

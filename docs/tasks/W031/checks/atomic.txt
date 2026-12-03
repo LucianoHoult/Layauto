@@ -1,0 +1,11 @@
+W031 A4 terminal publication contract tests
+Tested source and tests match f86b8411b16319444449f75e8e752834d63f4dd9
+Linux, CPython 3.12.14, local filesystem, process-local publication repository
+Command (from checkout root, development environment)
+$ python -B -m pytest -q -p no:cacheprovider --durations=3 tests/contracts/test_w031_publication.py
+..............                                                           [100%]
+============================= slowest 3 durations ==============================
+81.60s setup    tests/contracts/test_w031_publication.py::test_mixed_observations_of_identical_manifest_never_install_a_root
+2.63s call     tests/contracts/test_w031_publication.py::test_pipeline_storage_failure_reports_the_visible_competing_terminal
+2.55s call     tests/contracts/test_w031_publication.py::test_pre_switch_storage_error_preserves_complete_closed_root_and_retry
+14 passed in 101.25s (0:01:41)

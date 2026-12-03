@@ -1,0 +1,58 @@
+W031 受影响既有检查
+
+157 项通过。使用各受测提交的独立 git archive。在归档根目录用装有 [dev,gds] 的解释器执行下列命令。
+Linux x86_64，CPython 3.12.14，pytest 9.2.0，gdstk 1.0.2，numpy 2.5.5，PyYAML 6.0.4。
+
+两次提交的 layauto_v2 tree 均为 cea35ce6967fa75aa8e306457f8d4f2b9d6dca21。从 54bfa82 到 067371f，
+下列 W027、W029、W030 文件、fixture、生产者示例和 pytest 配置一致。因此第二、三组保留先前归档的实际结果。
+第一组最早在 54bfa82 运行时 98 项通过、3 项失败。原 W006 测试断言仓库尚无 finalize_pipeline，
+与此次新增的公开入口冲突。067371f 改为在非法 create 后核对 read_terminal 给出 MissingAttempt、
+整个仓库快照与调用前一致，仍检查不支持 append_partial。三种失败均来自这一条旧断言。第一组在修订后整组复跑。
+
+W006 旧终态、失败、输入捕获与发布；W023 依赖边界；W027 旧 wire 摘要；W028 清单 codec
+受测提交 067371ff0544cb98b21f0c28e1a6bd9a2265ca91
+$ python -B -m pytest -p no:cacheprovider -q --durations=3 tests/unit/test_w006_publication.py tests/contracts/test_w006_boundaries.py tests/contracts/test_w006_pipeline.py tests/contracts/test_w023_boundaries.py tests/unit/test_w027_wire_compatibility.py tests/unit/test_w028_manifest.py
+........................................................................ [ 71%]
+.............................                                            [100%]
+============================= slowest 3 durations ==============================
+8.15s call     tests/contracts/test_w006_pipeline.py::test_caller_declared_hash_drift_does_not_rewrite_frozen_request
+7.02s call     tests/contracts/test_w006_pipeline.py::test_f1_full_caller_request_ready_is_unsealed_and_all_refs_resolve
+5.51s call     tests/contracts/test_w006_pipeline.py::test_successful_parse_rejects_declared_selection_that_was_never_read
+101 passed in 56.76s
+exit 0
+
+
+W027 关闭、冻结失败与已推进的 head
+受测提交 54bfa82bc9d4f1aa8b1f009299d884c7fe73410f
+$ python -B -m pytest -p no:cacheprovider -q --durations=3 tests/contracts/test_w027_boundaries.py::test_interrupt_before_switch_response_loss_and_same_key_content tests/contracts/test_w027_boundaries.py::test_runrecord_freeze_failure_preserves_completed_work tests/contracts/test_w027_boundaries.py::test_failure_can_close_when_checked_head_has_been_superseded
+....                                                                     [100%]
+============================= slowest 3 durations ==============================
+131.41s setup    tests/contracts/test_w027_boundaries.py::test_interrupt_before_switch_response_loss_and_same_key_content
+9.60s call     tests/contracts/test_w027_boundaries.py::test_interrupt_before_switch_response_loss_and_same_key_content
+7.31s call     tests/contracts/test_w027_boundaries.py::test_runrecord_freeze_failure_preserves_completed_work[c13]
+4 passed in 162.45s (0:02:42)
+exit 0
+
+
+W029 冻结策略与实际读回错误；W030 完整报告合同
+受测提交 54bfa82bc9d4f1aa8b1f009299d884c7fe73410f
+$ python -B -m pytest -p no:cacheprovider -q --durations=3 tests/contracts/test_w029_readback.py tests/contracts/test_w030_reporting.py
+................                                                         [100%]
+============================= slowest 3 durations ==============================
+81.23s setup    tests/contracts/test_w029_readback.py::test_post_publication_failure_is_local[missing-error-None]
+75.08s setup    tests/contracts/test_w030_reporting.py::test_disk_reports_preserve_the_same_validation_and_frozen_evidence[normal-counts0-requires_review]
+6.41s call     tests/contracts/test_w030_reporting.py::test_report_preserves_surrogate_diagnostic_and_literal_escape
+16 passed in 204.14s (0:03:24)
+exit 0
+
+
+W028 已占用与中断的导出目标；W006 历史异常诊断
+受测提交 067371ff0544cb98b21f0c28e1a6bd9a2265ca91
+$ python -B -m pytest -p no:cacheprovider -q --durations=3 tests/contracts/test_w028_export.py::test_existing_object_is_never_replaced tests/contracts/test_w028_export.py::test_interruption_during_second_write_leaves_no_manifest tests/contracts/test_w006_review_regressions.py tests/contracts/test_w006_ipmr01.py
+....................................                                     [100%]
+============================= slowest 3 durations ==============================
+65.03s setup    tests/contracts/test_w028_export.py::test_existing_object_is_never_replaced[output.cdl]
+2.39s call     tests/contracts/test_w028_export.py::test_interruption_during_second_write_leaves_no_manifest
+2.38s call     tests/contracts/test_w006_review_regressions.py::test_uncaptured_symlink_dotdot_selection_is_not_lexically_collapsed
+36 passed in 92.87s (0:01:32)
+exit 0
