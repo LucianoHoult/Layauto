@@ -1,0 +1,132 @@
+{
+  "source_revision": "32e1e8c5415e6058acc65a9c98322b22399c555a",
+  "python": "3.12.14",
+  "platform": "Linux",
+  "PyYAML": "6.0.4",
+  "run": "w032-normal",
+  "run_links": {
+    "checkpoint_ref": "checkpoint:w032-normal:ccd345d1e34871f8c1d66a64eb6f416a4f9bc4164082754dda339fe1636c6c41",
+    "closure_ref": "closure:w032-normal:166416b012b6e611be963c4ec012beba7fd8e801497c9ae1970cd3d773d2cb85",
+    "context_ref": "sealed_context:w032-normal:10b546e0e9a92caac11afc24391a7a15387e125ec0055be4c85cc64e3f239e53",
+    "final_snapshot_ref": "snapshot:w032-normal:8a220ca05840346f359be35279efc6b5c8fc7f26857c1f03c9133eef9e592904",
+    "head_ref": "state_head:w032-normal:dfb807b76675a59c008c5a69f5f5c3c279eb42d5ffea1df5a2e5d08966e7b25a",
+    "id": "w032-normal",
+    "initialization_event_ref": "initialization_event:w032-normal:4a65592da15e4bd031f0aa9d6e136b508cbf535f74469e71173172b05ff3076f",
+    "ordered_commit_ids": [],
+    "planning_ref": "planning_audit:w032-normal:edb1f3c95124b89425b236e92f5c63cecb98491ff2ecce3c1fcb7a363e3f7547",
+    "rule_ref": "rule_audit:w032-normal:8bbc50582a89e39244c746f71125ffb7b789205b28e8c39b98a0c188ab289adf",
+    "run_record_ref": "run_record:w032-normal:cf7bc3aa0c0be49b014fd76d7f1d730aebd74e0f8f4fe8380c73816dd700284b",
+    "snapshot_checkpoint_ref": "checkpoint:w032-normal:ccd345d1e34871f8c1d66a64eb6f416a4f9bc4164082754dda339fe1636c6c41",
+    "status": "no_change",
+    "target_ref": "target_intent:w032-normal:7e42df79ee6fdba79df2de97adb4e0115135011555c103ef5fe7613c7a250139",
+    "version": 0
+  },
+  "version": 0,
+  "ordered_commit_ids": [],
+  "terminal_ref": "pipeline_result:w032-normal:2e9b0b27aa8f8fccd8a142f44d18f679e4f035267e09c2362955b72fcf27b9bd",
+  "lifecycle_status": "terminal",
+  "deployment_disposition": "requires_review",
+  "head_status": "current",
+  "manifest_ref": "manifest:w032-normal:52da02306934235fac54063f503984eac2f2c8a32e0503e2fd5f0d64663452ef",
+  "validation_ref": "validation:w032-normal:8b002c883ea51f7744b800f062bd00c664b862a0b5ff54026ff897383098f7c3",
+  "reporting_ref": "reporting:w032-normal:6aa8005af8fdb0c368445aeed383bef9ba1444c4263fcecd2cbee046140552e6",
+  "checks": {
+    "deferred": 5,
+    "pass": 6
+  },
+  "facts": {
+    "geometry": {
+      "shape": "MN",
+      "top": "INV_M1_SYNTH",
+      "stream_key": [
+        9,
+        0
+      ],
+      "dbu_nm": 1,
+      "bbox_nm": [
+        0,
+        48,
+        45,
+        58
+      ],
+      "area_nm2": 450,
+      "streams": {
+        "source.gds": {
+          "xy_dbu": [
+            0,
+            48,
+            45,
+            48,
+            45,
+            58,
+            0,
+            58,
+            0,
+            48
+          ],
+          "units_hex": [
+            "3e4189374bc6a7f0",
+            "3944b82fa09b5a53"
+          ]
+        },
+        "outputs/w032-normal/8a220ca05840346f359be35279efc6b5c8fc7f26857c1f03c9133eef9e592904/core/output.gds": {
+          "xy_dbu": [
+            0,
+            48,
+            45,
+            48,
+            45,
+            58,
+            0,
+            58,
+            0,
+            48
+          ],
+          "units_hex": [
+            "3e4189374bc6a7f0",
+            "3944b82fa09b5a53"
+          ]
+        }
+      },
+      "json_pointer": "/state/geometry/records/980c3d7f556927ce881f29bc12554b4c353a994895edbe05bf43ee774cc5169c",
+      "source": {
+        "byte_offset": 2352,
+        "column": null,
+        "field": null,
+        "line": null,
+        "record_index": 181,
+        "sha256": "97cf8d88771ff97f2cf189f6ae6a2fdcce585fc14f93c93d0ecf32326b415429",
+        "uri": "source.gds"
+      },
+      "independent_answer": "independent-design-answer.json#/local_scope/coordinates/MN"
+    },
+    "device": {
+      "instance": "MN0",
+      "raw_identity": "query/raw/iXref.temp:9 Q17 → MN0",
+      "cdl": {
+        "source.cdl": {
+          "line": 3,
+          "nfin_column": 23
+        },
+        "target.cdl": {
+          "line": 3,
+          "nfin_column": 51
+        },
+        "outputs/w032-normal/8a220ca05840346f359be35279efc6b5c8fc7f26857c1f03c9133eef9e592904/core/output.cdl": {
+          "line": 2,
+          "nfin_column": 23
+        }
+      },
+      "model": "TOY_N",
+      "terminals": {
+        "D": "Y",
+        "G": "A",
+        "S": "VSS",
+        "B": "VSS"
+      },
+      "nfin": 5,
+      "json_pointer": "/state/channels/comparisons/1/fields",
+      "independent_answer": "oracle.json#/semantic/devices/0"
+    }
+  }
+}
