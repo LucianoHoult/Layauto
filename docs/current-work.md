@@ -6,6 +6,8 @@
 
 **当前派发 [W032 M1 无修改闭环里程碑核验](tasks/W032-m1-no-change-acceptance.md)。** 从真实输入跟读一次 synthetic 交付，逐项核对 M1 退出条件、已知限制和进入 M2 所缺资料。执行分支为 `codex/w032-m1-no-change-acceptance`。
 
+**并行工作。** [M1 服务器初测](environment/m1-server-trial.md) 使用固定版本记录反馈；[W033](tasks/W033-m2-first-shrink.md) 在独立 M2 分支开发首个缩减目标判定。W032 继续核验原 M1 基线。
+
 **[W031 和 Stage 6 合并版阶段验证已验收](tasks/W031-stage6-terminal-publication.md#pm03-integration)。** PM-01 已关闭。Python 3.10／3.12 各通过 2,263 项正式用例。两次真实输入运行分别读回 `requires_review` 和保留验证、报告两项原因的 `reject`，同键重放返回原引用。
 
 **[W030 已验收并合入 main](tasks/W030-stage6-run-reports.md#pm3-integration)。** 两份报告和回执支持正常、验证失败以及部分写入后的重试。PM-01 已关闭。
