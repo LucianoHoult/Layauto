@@ -1,0 +1,4 @@
+source_commit=e72f8f6fd71f149193221fc9192d879096ea3939
+product_tree=0dd8ba1b9625991ce3160f76e7cfe206a339388a
+package=layauto-0.2.0
+platform=CPython 3.12 / Linux x86_64 / glibc >= 2.27

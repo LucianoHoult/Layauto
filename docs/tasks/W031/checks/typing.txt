@@ -1,5 +1,0 @@
-git archive 067371ff0544cb98b21f0c28e1a6bd9a2265ca91 (Linux, CPython 3.12.14, mypy 2.4.1)
-$ python -B -m mypy --cache-dir /workspace/work/w031-mypy-067371f
-Success: no issues found in 142 source files
-$ python -m pip check
-No broken requirements found.
