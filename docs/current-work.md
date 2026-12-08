@@ -8,6 +8,8 @@
 
 **并行工作。** [M1 服务器初测](environment/m1-server-trial.md) 使用固定版本记录反馈；[W033](tasks/W033-m2-first-shrink.md) 在独立 M2 分支开发首个缩减目标判定。W032 继续核验原 M1 基线。
 
+**服务器初测受阻：目标机只有 Python 3.9。** 实测 `layauto_v2` 无法在 3.9 上导入。PM 推荐不改代码：由管理员安装系统 3.12（A1），或上传便携 CPython 3.12（A2，已离线模拟通过样本和 `cell` 入口）。待用户确认 A2 是否符合上传边界，以及服务器的 OS、CPU 和 glibc。[详情与步骤](environment/m1-server-trial.md#python39-server)
+
 **[W031 和 Stage 6 合并版阶段验证已验收](tasks/W031-stage6-terminal-publication.md#pm03-integration)。** PM-01 已关闭。Python 3.10／3.12 各通过 2,263 项正式用例。两次真实输入运行分别读回 `requires_review` 和保留验证、报告两项原因的 `reject`，同键重放返回原引用。
 
 **[W030 已验收并合入 main](tasks/W030-stage6-run-reports.md#pm3-integration)。** 两份报告和回执支持正常、验证失败以及部分写入后的重试。PM-01 已关闭。
