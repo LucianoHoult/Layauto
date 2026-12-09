@@ -1,0 +1,1 @@
+在此放实际 INV 的 GDS 和源 CDL 副本。默认名 inv.gds、inv.cdl；保留原名时修改上一级“现场输入.yaml”的 design 路径。

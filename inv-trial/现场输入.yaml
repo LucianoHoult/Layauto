@@ -1,0 +1,70 @@
+# 从此文件所在目录解析相对路径。保留原始文件名时只改 path。
+# null 表示尚未取得；真实值为 0 时写 0。工艺名和网名用引号可避免 YAML 自动转型。
+# 路径以外的空格都可稍后补。先填 design，运行 check_inv.py 查看清单。
+design:
+  gds: design/inv.gds
+  source_cdl: design/inv.cdl
+  layout_top: null            # GDS 实际顶层名
+  source_top: null            # CDL 中 .SUBCKT 的名字
+  ordered_pins: null          # 按 CDL 次序填写，例如 ["输入网名", "输出网名", ...]
+  pdk_release: null           # PDK 名称/版本或内部版本号
+  library_release: null       # 标准单元库名/版本
+  # 本次为单颗 cell 的本地分析；没有 target，也没有选择外部 tapcell。
+query:
+  run_id: null                # 现场运行标识；同一组响应应来自同一次查询
+  calibre_version: null
+  runset_revision: null
+  database_id: null           # 运行目录编号或数据库标识
+  lvs_completion: null        # 按实际填写，例如 completed / failed / not_run / unknown
+  lvs_match: null             # matched / mismatch / not_run / unknown
+  coordinate_unit: null       # 查询坐标单位及精度，保留原始定义
+  dialect_notes: null         # 报告格式、头尾标记、特殊编码等；可留空
+  # 每个条目绑定原始文件和现场对象。设备或网络更多时复制相应行。
+  # 同一响应文件可供多条记录引用。可按现场实际增删对象；未取得时保留空值。
+  responses:
+    - {kind: instance_xref, object: null, path: query/raw/iXref.temp}
+    - {kind: net_xref, object: null, path: query/raw/nXref.temp}
+    - {kind: net_names, object: null, path: query/raw/net_names.txt}
+    - {kind: device_info, object: null, path: query/raw/device_n.txt}
+    - {kind: device_info, object: null, path: query/raw/device_p.txt}
+    - {kind: net_shapes, object: null, path: query/raw/net_input.txt}
+    - {kind: net_shapes, object: null, path: query/raw/net_output.txt}
+    - {kind: net_shapes, object: null, path: query/raw/net_supply.txt}
+    - {kind: net_shapes, object: null, path: query/raw/net_ground.txt}
+
+# 以下六组分别对应 tech.json 中的六个工艺文件。每个列表都可复制行。
+drawn:
+  # 每个实际出现的 GDS stream key 一行。TEXT 如使用 texttype，在 datatype_or_texttype 填对应值。
+  layers:
+    - {name: null, element: null, gds_layer: null, datatype_or_texttype: null, purpose: null, role: null, source_ref: null}
+derived:
+  # 一行对应一类 LVS/query 返回区域，写明它与原图层的关系。
+  regions:
+    - {query_region: null, drawn_layer: null, meaning: null, source_ref: null}
+physical:
+  models:
+    - {polarity: n, cdl_model: null, terminal_order: null, fin_or_width_parameter: null, finger_parameter: null, multiplicity_parameter: null, source_ref: null}
+    - {polarity: p, cdl_model: null, terminal_order: null, fin_or_width_parameter: null, finger_parameter: null, multiplicity_parameter: null, source_ref: null}
+  connectors:
+    - {cut_layer: null, lower_layer: null, upper_layer: null, source_ref: null}
+  fin_geometry: {width_nm: null, pitch_nm: null, first_centre_basis: null, source_ref: null}
+  body_notes: null            # 可留空。仅填有依据的提取约定；未提供外部 body 时保持未知。
+formats:
+  dbu_nm: null                # 1 个 GDS 数据库单位是多少 nm。可写整数或带引号的精确小数/分数。
+  gds_elements_present: null  # 名称列表，例如 ["BOUNDARY", "TEXT"]
+  hierarchy: null             # flat 或 hierarchical
+  cdl_dialect_notes: null     # 参数、模型、续行、include、全局网等实际情况
+coordinate:
+  # 每个需要表达的层一行；从下列三种形式复制，删掉用不到的示例行。
+  # 1d 行的轴为轨心坐标变化的轴；2d 行填格边。不能从单条线或最小间距猜节距。
+  frame_origin_nm: null       # [x, y]
+  layers:
+    - {layer: null, projection: 1d_track, index_axis: null, first_centre_nm: null, first_index: null, last_index: null, pitch_nm: null, source_ref: null}
+    - {layer: null, projection: 2d_cells, x_offset_dbu: null, x_pitch_dbu: null, x_cells: null, y_offset_dbu: null, y_pitch_dbu: null, y_cells: null, source_ref: null}
+    - {layer: null, projection: none, source_ref: null}
+rules:
+  # 每条实际适用条件一行；同一规则有多个条件时保留多行。
+  # value 可填原文表达式，source_ref 填手册版本、规则号、页/表号。用不到的提示行可删。
+  items:
+    - {family: spacing, layer_or_pair: null, manual_rule_id: null, condition: null, comparator: null, value: null, unit: null, source_ref: null}
+    - {family: enclosure, layer_or_pair: null, manual_rule_id: null, condition: null, comparator: null, value: null, unit: null, source_ref: null}
