@@ -1,3 +1,0 @@
-# Raw test output is immutable evidence; traceback blank lines retain spaces.
-*.stdout.txt whitespace=-blank-at-eol,-blank-at-eof
-*.stderr.txt whitespace=-blank-at-eol,-blank-at-eof

@@ -1,5 +1,0 @@
-"""v2 transactions.commit_log placeholder.
-
-Responsibilities are defined in docs/architecture.md. This module intentionally
-contains no legacy MVP implementation yet.
-"""

@@ -1,0 +1,1 @@
+{"external_body":{"kind":"not_selected"},"inputs":{"gds":"source.gds","query_header":"query/local-header.json","source_cdl":"source.cdl"},"limitation_ref":"limitations.json","mode":"dummy_fixture","purpose":"local_readonly","schema_version":"layauto-cell-analysis-request/1","tech_ref":"tech.json"}
