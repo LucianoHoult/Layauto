@@ -160,15 +160,36 @@ Stage 2 request across retries. On a new lineage, publication installs version
 zero and seals the attempt in a single process-local repository switch.
 
 ```python
-from layauto_v2.domain.publication import Stage2Request
+from layauto_v2.domain.publication import PublicationUnavailable, SealedContext, Stage2Request
 from layauto_v2.pipeline import publish_stage2
 
 publication = Stage2Request.from_ready(result, idempotency_key="baseline-001", fragment_budget=312)
-context = publish_stage2(repository, publication)
-head = repository.read(context.head_ref)
-snapshot = repository.read(head.snapshot_ref)
-target = repository.read(context.target_ref)
+outcome = publish_stage2(repository, publication)
+if isinstance(outcome, SealedContext):
+    context = outcome
+    head = repository.read(context.head_ref)
+    snapshot = repository.read(head.snapshot_ref)
+    target = repository.read(context.target_ref)
+elif isinstance(outcome, PublicationUnavailable):
+    print(outcome.message, outcome.pending_failure)  # Retry the same publication request.
+else:
+    terminal = repository.read_terminal(publication.run_id)
+    assert terminal == outcome
+    closure = repository.read(terminal.closure_ref)
+    failure = repository.read(closure.failure_ref)
+    print(failure.stage, failure.code, failure.source, failure.message)
+    if closure.closure_kind == "with_run_record":
+        record = repository.read(closure.run_record_ref)
+    else:
+        print(repository.read(closure.freeze_failure_ref))
 ```
+
+Only a sealed context can continue to the later stages. A located Stage 2
+admission failure returns a terminal rejection. The run keeps the original
+successful input checkpoint, including its sources and completed audits.
+A different input or fragment budget after rejection needs a new run.
+Repository conflicts propagate. For read-only diagnostics before publication,
+`assemble_stage2` still raises component errors without closing the run.
 
 For a new run on that lineage, use `expected_state_head=context.head_ref.id` in
 its `RunRequest`, call `prepare_inputs`, then submit its own Stage 2 request.

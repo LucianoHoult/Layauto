@@ -20,6 +20,7 @@ from w005_cases import rebind, without_cache, write_json
 from w008_geometry_cases import edit_geometry
 from w018_cases import COORDINATE_URI, build_geometry_from_site
 from w023_cases import capture, sample
+from w034_cases import rejected
 
 
 def counts(repo):
@@ -230,7 +231,7 @@ def test_existing_head_rejects_rebound_input(published, tmp_path, change):
 
 
 @pytest.mark.parametrize('case', ['missing', 'outside'])
-def test_failed_layers_keep_only_input_audits(tmp_path, case):
+def test_failed_layer_preparation_keeps_only_input_audits(tmp_path, case):
     root = sample(tmp_path)
     if case == 'missing':
         alter_grid(root, lambda layers: layers.pop('BTAP_N'))
@@ -240,7 +241,7 @@ def test_failed_layers_keep_only_input_audits(tmp_path, case):
     ready, req = capture(repo, root, case)
     before = repo.snapshot()
     with pytest.raises(InitializationRejected) as caught:
-        publish_stage2(repo, req)
+        InitializationTransaction.prepare(repo, req, ready, candidate(repo, ready, req))
     checks = caught.value.checks
     if case == 'missing':
         issue, = checks.layers['BTAP_N'].projection_issues
@@ -250,6 +251,8 @@ def test_failed_layers_keep_only_input_audits(tmp_path, case):
         assert issue.code == 'OutsideFrame' and issue.source.uri == 'source.gds' and issue.source.byte_offset
     assert repo.snapshot() == before and repo.load_head('L') is None
     assert repo.read(ready.parse_ref).result.status == 'success'
+    failure = rejected(repo, req)
+    assert (failure.code, failure.source) == (issue.code, issue.source)
 
 
 def test_c13_and_complete_two_dimensional_gate(tmp_path):

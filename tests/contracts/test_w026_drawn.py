@@ -2,14 +2,13 @@
 import pytest
 
 from docs.tasks.W022.review_probe import read_rectangles
-from layauto_v2.pipeline import publish_stage2
 from layauto_v2.repository import PublicationRepository
-from layauto_v2.transactions.initialization import InitializationRejected
 from w005_cases import sha, without_cache
 from w008_geometry_cases import blocks, edit_geometry
 from w013_cases import rewrite_net_response
 from w023_cases import capture
 from w026_cases import inspect_published, stage_rules
+from w034_cases import rejected
 from w025_cases import stage_spacing
 
 
@@ -66,13 +65,11 @@ def test_outside_frame_rejected_at_stage2(tmp_path):
     edit_geometry(root, append=[('MARKER', (159, 10, 161, 12))])
     repo = PublicationRepository()
     _, request = capture(repo, root, 'outside', budget=400)
-    before = repo.snapshot()
-    with pytest.raises(InitializationRejected) as error:
-        publish_stage2(repo, request)
-    issue, = error.value.checks.layers['MARKER'].frame_issues
+    issue = rejected(repo, request)
+    assert issue.message.startswith('initialization:')
     assert (issue.code, issue.source.uri, issue.source.sha256, issue.source.byte_offset) == (
         'OutsideFrame', 'source.gds', sha(root / 'source.gds'), 2672)
-    assert repo.snapshot() == before and repo.load_head('L') is None
+    assert repo.load_head('L') is None
 
 
 def test_same_label_islands_keep_their_physical_components(tmp_path):

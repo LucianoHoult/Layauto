@@ -3,14 +3,11 @@ from hashlib import sha256
 from pathlib import Path
 from struct import unpack_from
 
-import pytest
-
-from layauto_v2.pipeline import publish_stage2
 from layauto_v2.repository import PublicationRepository
-from layauto_v2.transactions.initialization import InitializationRejected
 from w005_cases import read_json, rebind, write_json
 from w023_cases import capture
 from w026_cases import inspect_published, stage_rules
+from w034_cases import rejected
 
 
 def test_source_snapshot_and_ordered_chain(normal_rules):
@@ -67,14 +64,12 @@ def test_unimplemented_lifecycle_operator_is_located_before_publication(tmp_path
     rebind(root)
     repo = PublicationRepository()
     _, req = capture(repo, root, 'unsupported-lifecycle')
-    before = repo.snapshot()
-    with pytest.raises(InitializationRejected) as failure:
-        publish_stage2(repo, req)
-    issue, = failure.value.checks.layers['BOUNDARY'].lifecycle_issues
+    issue = rejected(repo, req)
+    assert issue.message.startswith('initialization:')
     assert (issue.code, issue.source.uri, issue.source.field) == (
         'UnsupportedLifecycleOperator', 'tech/physical.json', '/operators/lifecycle~11')
     assert issue.source.sha256 == sha256(path.read_bytes()).hexdigest()
-    assert repo.load_head('L') is None and repo.snapshot() == before
+    assert repo.load_head('L') is None
 
 
 def test_comparator_detects_semantic_and_frame_differences(normal_rules):

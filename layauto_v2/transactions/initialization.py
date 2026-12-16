@@ -6,6 +6,7 @@ from layauto_v2.domain.geometry import mapping, sequence, text
 from layauto_v2.domain.publication import (
     BaselineSnapshot, BaselineTarget, ContentRef, InputsReady, PreparedBaseline, SealedContext, Stage2Request,
 )
+from layauto_v2.domain.results import EvidenceIssue
 from layauto_v2.repository import PublicationRepository, RepositoryConflict
 from layauto_v2.state.layer_checks import LayerInitializationChecks
 from layauto_v2.state.mutation import ProposedInitialState
@@ -16,10 +17,19 @@ class InitializationRejected(ValueError):
     """The original layer diagnostics retain the source field or stream offset."""
     def __init__(self, checks: LayerInitializationChecks) -> None:
         self.checks = checks
+        self.issue: EvidenceIssue | None = None
         failures = []
         for name, row in checks.layers.items():
             if not row.passed:
                 issues = (*row.drawn_issues, *row.lifecycle_issues, *row.frame_issues, *row.projection_issues)
+                if self.issue is None:
+                    if issues:
+                        self.issue = issues[0]
+                    elif row.initialization.diagnostics:
+                        diagnostic = row.initialization.diagnostics[0]
+                        self.issue = EvidenceIssue('binding', diagnostic.status,
+                                                   f'{name}: incomplete layer projection',
+                                                   diagnostic.source.record_source)
                 reasons = [f'{i.code} at {i.source}' for i in issues]
                 reasons.extend(f'{i.status} at {i.source.record_source}' for i in row.initialization.diagnostics)
                 failures.append(f'{name}: {", ".join(reasons) or row.initialization.availability}')

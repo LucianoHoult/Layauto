@@ -1,10 +1,6 @@
 """Device rule contrasts through the complete read-only entry point."""
 from shutil import copyfile
 
-import pytest
-
-from layauto_v2.normalization.stage2 import Stage2AssemblyError
-from layauto_v2.pipeline import publish_stage2
 from layauto_v2.repository import PublicationRepository
 from w005_cases import FIXTURE, rebind, sha, without_cache
 from w010_cases import append_records
@@ -12,6 +8,7 @@ from w011_cases import change_cdl
 from w013_cases import rewrite_net_response
 from w023_cases import capture, sample
 from w026_cases import inspect_published, stage_rules
+from w034_cases import rejected
 
 
 def test_correct_count_wrong_target_length(tmp_path):
@@ -34,10 +31,9 @@ def test_wrong_external_rail_rejected_at_terminal_assembly(tmp_path):
     rebind(root)
     repo = PublicationRepository()
     _, request = capture(repo, root, 'rail', lineage='rail', budget=400)
-    with pytest.raises(Stage2AssemblyError) as rejected:
-        publish_stage2(repo, request)
-    assert rejected.value.stage == 'terminal_relations'
-    issue, = (i for i in rejected.value.result.issues if i.code == 'BodyTargetRailMismatch')
+    issue = rejected(repo, request)
+    assert issue.message.startswith('terminal_relations:')
+    assert issue.code == 'BodyTargetRailMismatch'
     assert issue.source.uri == 'body/context.json' and issue.source.field == '/associations/0/expected_semantic_rail'
     assert issue.source.sha256 == sha(root / issue.source.uri) and repo.load_head('rail') is None
 

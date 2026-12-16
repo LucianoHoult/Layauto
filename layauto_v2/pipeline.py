@@ -17,7 +17,7 @@ from layauto_v2.domain.publication import (
     Stage5FreezeFailureClosure, Stage5RecordClosure, Stage5Request, Stage6PipelineResult, StageFailure, StateHead, ToolRunResult, exception_causes,
     safe_exception_message, safe_exception_type,
 )
-from layauto_v2.domain.results import ParseResult
+from layauto_v2.domain.results import EvidenceIssue, ParseResult
 from layauto_v2.importers.reader import InputParser
 from layauto_v2.repository import PublicationRepository, RepositoryConflict
 from layauto_v2.tooling import FixtureCapture
@@ -237,14 +237,20 @@ def assemble_stage2(repository: PublicationRepository, ready: InputsReady, *,
     return Stage2Facts(capture, fragment_budget, repository._scope)
 
 
-def publish_stage2(repository: PublicationRepository, request: Stage2Request) -> SealedContext:
+def publish_stage2(repository: PublicationRepository, request: Stage2Request
+                   ) -> SealedContext | PipelineResult | PublicationUnavailable:
     """Publish the captured baseline or seal this run against the requested head.
 
     Keep the same request across retries. Disk files and the original candidate
-    are unnecessary after input capture.
+    are unnecessary after input capture. Only SealedContext permits later stages.
+    A refused input closes the run, unless publication could not be confirmed.
     """
+    from layauto_v2.normalization.geometry_input import GeometryInputError
     from layauto_v2.normalization.initial_state import build_proposed_initial_state
-    from layauto_v2.transactions.initialization import InitializationTransaction
+    from layauto_v2.normalization.projection_model import ProjectionConfigError
+    from layauto_v2.normalization.stage2 import Stage2AssemblyError
+    from layauto_v2.state.discrete_occupancy import OccupancyResult
+    from layauto_v2.transactions.initialization import InitializationRejected, InitializationTransaction
 
     with repository.orchestration(request.run_id):
         replay = repository.replay_stage2(request)
@@ -259,8 +265,55 @@ def publish_stage2(repository: PublicationRepository, request: Stage2Request) ->
             raise RepositoryConflict('RefConflict', f'{request.checkpoint_ref.id}: differs from current checkpoint')
         if request.expected_revision != ready.attempt.revision:
             raise RepositoryConflict('RevisionConflict', 'unexpected Stage 2 input revision')
-        facts = assemble_stage2(repository, ready, fragment_budget=request.fragment_budget)
-        return InitializationTransaction.initialize(repository, request, ready, build_proposed_initial_state(facts))
+        try:
+            facts = assemble_stage2(repository, ready, fragment_budget=request.fragment_budget)
+            prepared = InitializationTransaction.prepare(repository, request, ready, build_proposed_initial_state(facts))
+        except GeometryInputError as exc:
+            component, issue = 'geometry_input', exc.issue
+        except ProjectionConfigError as exc:
+            component, issue = 'projection', exc.issue
+        except Stage2AssemblyError as exc:
+            component = exc.stage
+            if isinstance(exc.result, OccupancyResult):
+                if exc.result.status != 'resource_limit' or exc.result.exceeded_at is None:
+                    raise
+                issue = EvidenceIssue('unsupported', 'FragmentBudgetExceeded',
+                                      f'{exc.result.required_fragments} fragments required, budget {exc.result.budget}',
+                                      exc.result.exceeded_at.record_source)
+            else:
+                if not exc.result.issues:
+                    raise
+                issue = exc.result.issues[0]
+        except InitializationRejected as exc:
+            if exc.issue is None:
+                raise
+            component, issue = 'initialization', exc.issue
+        else:
+            return repository.initialize(request, prepared)
+
+        # Leave the component handler before freezing the independent publication diagnostic.
+        completed = (ready.tool_ref, ready.parse_ref, *ready.evidence_refs)
+        failure = StageFailure(request.run_id, issue.category, issue.code, f'{component}: {issue.message}',
+                               issue.source, completed, stage='stage2')
+        return _publish_stage2_failure(repository, request, failure)
+
+
+def _publish_stage2_failure(repository: PublicationRepository, request: Stage2Request,
+                            failure: StageFailure) -> PipelineResult | PublicationUnavailable:
+    try:
+        return repository._reject_stage2(request, failure)
+    except OSError as exc:
+        # A different request's terminal pointer cannot confirm this write.
+        attempt = None
+        try:
+            receipt = repository.replay_stage2(request)
+            if type(receipt) is PipelineResult:
+                return receipt
+            attempt = repository.load_attempt(request.run_id)
+        except OSError:
+            pass  # Even diagnostic reads may be offline. We still have the captured refs.
+        return PublicationUnavailable(request.run_id, 'finalize_precontext_failure', safe_exception_message(exc),
+                                      exception_causes(exc), attempt, failure.completed, pending_failure=failure)
 
 
 def _constraint_owner(name: str, value: FrozenMap, snapshot: BaselineSnapshot,

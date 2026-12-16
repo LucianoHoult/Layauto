@@ -1,0 +1,101 @@
+R1 base034
+........................................................................ [ 43%]
+........................................................................ [ 86%]
+.......................                                                  [100%]
+167 passed in 547.91s (0:09:07)
+
+R1 t23
+============================= test session starts ==============================
+platform linux -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0 -- /tmp/w034/bin/python
+rootdir: /workspace/Layauto
+configfile: pyproject.toml
+collecting ... collected 2 items
+
+tests/contracts/test_w023_publication.py::test_failed_layer_preparation_keeps_only_input_audits[missing] PASSED [ 50%]
+tests/contracts/test_w023_publication.py::test_failed_layer_preparation_keeps_only_input_audits[outside] PASSED [100%]
+
+======================== 2 passed in 1104.37s (0:18:24) ========================
+
+R1 t26
+============================= test session starts ==============================
+platform linux -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0 -- /tmp/w034/bin/python
+rootdir: /workspace/Layauto
+configfile: pyproject.toml
+collecting ... collected 4 items
+
+tests/contracts/test_w026_devices.py::test_wrong_external_rail_rejected_at_terminal_assembly PASSED [ 25%]
+tests/contracts/test_w026_package.py::test_touching_external_rail_refused_before_publication PASSED [ 50%]
+tests/contracts/test_w026_drawn.py::test_outside_frame_rejected_at_stage2 PASSED [ 75%]
+tests/contracts/test_w026_lifecycle.py::test_unimplemented_lifecycle_operator_is_located_before_publication PASSED [100%]
+
+======================== 4 passed in 1137.17s (0:18:57) ========================
+
+R1 t34
+============================= test session starts ==============================
+platform linux -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0 -- /tmp/w034/bin/python
+rootdir: /workspace/Layauto
+configfile: pyproject.toml
+collecting ... collected 15 items
+
+tests/contracts/test_w034_stage2_failure.py::test_source_admission_from_captured_files[mapping_many_to_one-UnsupportedDeviceCardinality-query/raw/iXref.temp-10-None] PASSED [  6%]
+tests/contracts/test_w034_stage2_failure.py::test_source_admission_from_captured_files[multifinger-UnsupportedFingerCount-source.cdl-3-30] PASSED [ 13%]
+tests/contracts/test_w034_stage2_failure.py::test_source_admission_from_captured_files[device_reduction-UnsupportedDeviceReduction-query/raw/iXref.temp-11-None] PASSED [ 20%]
+tests/contracts/test_w034_stage2_failure.py::test_fragment_limit_retains_first_excess_record PASSED [ 26%]
+tests/contracts/test_w034_stage2_failure.py::test_competing_calls_and_lost_response_use_one_receipt PASSED [ 33%]
+tests/contracts/test_w034_stage2_failure.py::test_freeze_retains_both_causes PASSED [ 40%]
+tests/contracts/test_w034_stage2_failure.py::test_write_fault_is_not_a_freeze_or_success[stage_failure] PASSED [ 46%]
+tests/contracts/test_w034_stage2_failure.py::test_write_fault_is_not_a_freeze_or_success[run_record] PASSED [ 53%]
+tests/contracts/test_w034_stage2_failure.py::test_write_fault_is_not_a_freeze_or_success[pipeline_result] PASSED [ 60%]
+tests/contracts/test_w034_stage2_failure.py::test_write_fault_is_not_a_freeze_or_success[finalize.before_switch] PASSED [ 66%]
+tests/contracts/test_w034_stage2_failure.py::test_internal_faults_and_interrupts_are_not_input_errors[error0] PASSED [ 73%]
+tests/contracts/test_w034_stage2_failure.py::test_internal_faults_and_interrupts_are_not_input_errors[error1] PASSED [ 80%]
+tests/contracts/test_w034_stage2_failure.py::test_internal_faults_and_interrupts_are_not_input_errors[error2] PASSED [ 86%]
+tests/contracts/test_w034_stage2_failure.py::test_internal_faults_and_interrupts_are_not_input_errors[error3] PASSED [ 93%]
+tests/contracts/test_w034_stage2_failure.py::test_internal_faults_and_interrupts_are_not_input_errors[error4] PASSED [100%]
+
+======================= 15 passed in 1154.03s (0:19:14) ========================
+
+R1 my034
+Success: no issues found in 142 source files
+
+R2 unit034
+.........                                                                [100%]
+9 passed in 2.76s
+
+R2 guard034
+============================= test session starts ==============================
+platform linux -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0 -- /tmp/w034/bin/python
+rootdir: /workspace/Layauto
+configfile: pyproject.toml
+collecting ... collected 16 items / 9 deselected / 7 selected
+
+tests/contracts/test_w034_stage2_failure.py::test_competing_calls_and_lost_response_use_one_receipt PASSED [ 14%]
+tests/contracts/test_w034_stage2_failure.py::test_freeze_retains_both_causes PASSED [ 28%]
+tests/contracts/test_w034_stage2_failure.py::test_write_fault_is_not_a_freeze_or_success[stage_failure] PASSED [ 42%]
+tests/contracts/test_w034_stage2_failure.py::test_write_fault_is_not_a_freeze_or_success[run_record] PASSED [ 57%]
+tests/contracts/test_w034_stage2_failure.py::test_write_fault_is_not_a_freeze_or_success[pipeline_result] PASSED [ 71%]
+tests/contracts/test_w034_stage2_failure.py::test_write_fault_is_not_a_freeze_or_success[finalize.before_switch] PASSED [ 85%]
+tests/contracts/test_w034_stage2_failure.py::test_projection_declaration_preserves_pointer PASSED [100%]
+
+================= 7 passed, 9 deselected in 289.58s (0:04:49) ==================
+
+R2 head034
+============================= test session starts ==============================
+platform linux -- Python 3.12.14, pytest-9.2.0, pluggy-1.7.0 -- /tmp/w034/bin/python
+rootdir: /workspace/Layauto
+configfile: pyproject.toml
+collecting ... collected 13 items / 9 deselected / 4 selected
+
+tests/contracts/test_w023_publication.py::test_competition_guards_and_response_recovery PASSED [ 25%]
+tests/contracts/test_w023_publication.py::test_new_run_seals_own_checkpoint_and_replays PASSED [ 50%]
+tests/contracts/test_w023_publication.py::test_existing_head_rejects_rebound_input[coordinate] PASSED [ 75%]
+tests/contracts/test_w023_publication.py::test_existing_head_rejects_rebound_input[query] PASSED [100%]
+
+================= 4 passed, 9 deselected in 755.09s (0:12:35) ==================
+
+R2 my034final
+Success: no issues found in 142 source files
+
+R2 smoke034
+precontext_failure stage2 UnsupportedGeometryComparator reject
+

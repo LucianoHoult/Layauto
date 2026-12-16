@@ -1,0 +1,130 @@
+{
+  "source_revision": "e72f8f6fd71f149193221fc9192d879096ea3939",
+  "python": "3.12.14",
+  "cases": [
+    {
+      "case": "mapping_many_to_one",
+      "contract_phase": "pre_context",
+      "contract_issue": "UnsupportedDeviceCardinality",
+      "contract": {
+        "terminal": "reject",
+        "eco_commit_count": 0,
+        "normal_export_manifest": false
+      },
+      "prepare_inputs": "InputsReady",
+      "run": "w032-mapping_many_to_one",
+      "component_error": {
+        "exception": "Stage2AssemblyError",
+        "stage": "terminal_relations",
+        "code": "UnsupportedDeviceCardinality",
+        "message": "source devices lack a complete one-to-one query association: MP0",
+        "source": {
+          "uri": "query/raw/iXref.temp",
+          "sha256": "89cc8a1563a0c1a33ba58e02f650f070e95bf0c63f62dae005855f1eabc3b052",
+          "field": null,
+          "line": 10,
+          "column": null,
+          "byte_offset": null,
+          "record_index": null
+        }
+      },
+      "phase": "unsealed",
+      "revision": 1,
+      "lineage_head": null,
+      "terminal": null,
+      "contract_matches": false,
+      "checkpoint": {
+        "ref": "checkpoint:w032-mapping_many_to_one:93f47e05fde54ca27b1e168d0b51d8453890e078ae4061d853c3d584e238e819",
+        "outcome": "inputs_ready",
+        "tool_ref": "tool_run:w032-mapping_many_to_one:8e6b93d53878f6c5822f405db273b110249b787fd7c24d1c7ea3e71261f29054",
+        "tool_status": "completed",
+        "parse_ref": "parse:w032-mapping_many_to_one:f3bc67d7fe06e8ce1ee6d66185cdde0290f74b5082baf52c8a42a9798bb8ab80",
+        "parse_status": "success",
+        "readable_evidence": [
+          "config",
+          "tech",
+          "policies",
+          "header",
+          "gds",
+          "source_cdl",
+          "target_cdl",
+          "body",
+          "query"
+        ],
+        "failure_ref": null,
+        "can_finalize_input_failure": false
+      },
+      "published_content_kinds": {
+        "attempt": 2,
+        "checkpoint": 1,
+        "evidence": 9,
+        "parse": 1,
+        "request": 1,
+        "tool_run": 1
+      },
+      "repository_equals_inputs_ready": true
+    },
+    {
+      "case": "body_wrong_rail",
+      "contract_phase": "sealed_no_publication",
+      "contract_issue": "BodyTargetRailMismatch",
+      "contract": {
+        "terminal": "reject",
+        "eco_commit_count": 0,
+        "normal_export_manifest": false
+      },
+      "prepare_inputs": "InputsReady",
+      "run": "w032-body_wrong_rail",
+      "component_error": {
+        "exception": "Stage2AssemblyError",
+        "stage": "terminal_relations",
+        "code": "BodyTargetRailMismatch",
+        "message": "context rail claim differs from the independently observed rail net",
+        "source": {
+          "uri": "body/context.json",
+          "sha256": "616b1ab06731795763a7b539e632a9c2cf82af2f0d6251a5cf2467c867a40597",
+          "field": "/associations/0/expected_semantic_rail",
+          "line": null,
+          "column": null,
+          "byte_offset": null,
+          "record_index": null
+        }
+      },
+      "phase": "unsealed",
+      "revision": 1,
+      "lineage_head": null,
+      "terminal": null,
+      "contract_matches": false,
+      "checkpoint": {
+        "ref": "checkpoint:w032-body_wrong_rail:fda55e26fe6bb9bc2e160bde1f7116daa3135673b0d03edc6f12121485461ef1",
+        "outcome": "inputs_ready",
+        "tool_ref": "tool_run:w032-body_wrong_rail:f14975de58493ccb255e5842b7242681c871222290ec1d36f483f17be648c954",
+        "tool_status": "completed",
+        "parse_ref": "parse:w032-body_wrong_rail:b1ab729ed2bafd1edecbc1fb147cb796b8a14c45ec21463ccb0169fbf731aad2",
+        "parse_status": "success",
+        "readable_evidence": [
+          "config",
+          "tech",
+          "policies",
+          "header",
+          "gds",
+          "source_cdl",
+          "target_cdl",
+          "body",
+          "query"
+        ],
+        "failure_ref": null,
+        "can_finalize_input_failure": false
+      },
+      "published_content_kinds": {
+        "attempt": 2,
+        "checkpoint": 1,
+        "evidence": 9,
+        "parse": 1,
+        "request": 1,
+        "tool_run": 1
+      },
+      "repository_equals_inputs_ready": true
+    }
+  ]
+}

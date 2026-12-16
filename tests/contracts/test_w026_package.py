@@ -1,16 +1,13 @@
 """Assertions on real single-publication W026 inputs and the original witness bytes."""
 from collections import Counter
 
-import pytest
-
 from docs.tasks.W022.review_probe import read_rectangles
 from layauto_v2.constraints import check_m1_spacing, check_spacing
-from layauto_v2.normalization.stage2 import Stage2AssemblyError
-from layauto_v2.pipeline import publish_stage2
 from layauto_v2.repository import PublicationRepository
 from w005_cases import read_json, sha
 from w023_cases import capture
 from w026_cases import inspect_published, stage_rules
+from w034_cases import rejected
 
 
 T05, T06, T07 = 'T05.contact_enclosure', 'T06.li_spacing', 'T07.m1_spacing'
@@ -132,11 +129,9 @@ def test_touching_external_rail_refused_before_publication(tmp_path):
     shapes = {s['id']: s['bbox'] for s in read_json(body)['shapes']}
     assert min(margins(shapes['MN.ext'], shapes['TN.ext'])) == 0
     _, request = capture(repo, root, 'zero', lineage='zero', budget=400)
-    before = repo.snapshot()
-    with pytest.raises(Stage2AssemblyError) as refused:
-        publish_stage2(repo, request)
-    assert refused.value.stage == 'terminal_relations'
-    issue, = (i for i in refused.value.result.issues if i.code == 'BodyTapEnclosureFailure')
+    issue = rejected(repo, request)
+    assert issue.message.startswith('terminal_relations:')
+    assert issue.code == 'BodyTapEnclosureFailure'
     assert (issue.source.uri, issue.source.field) == ('body/context.json', '/shapes/4')
     assert issue.source.sha256 == sha(body)
-    assert repo.snapshot() == before and repo.load_head('zero') is None
+    assert repo.load_head('zero') is None
