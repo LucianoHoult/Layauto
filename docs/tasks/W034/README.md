@@ -1,6 +1,6 @@
 # W034 跨 Session 交接
 
-**PM 已接收执行汇报，决定保留 W003 原合同。Body 关系错误的拒绝阶段由独立任务 W035 处理。** W034 仍按实际发生的 Stage 2 拒绝保存失败链。W032 原反例脚本中，C08 已匹配，错轨仍未达到 `sealed_no_publication`，脚本退出码为 1。W034 待独立代码 Review 与 PM 验收。
+**PM 已接收执行汇报，决定保留 W003 原合同。Body 关系错误的拒绝阶段由独立任务 W035 处理。** W034 仍按实际发生的 Stage 2 拒绝保存失败链。W032 原反例脚本中，C08 已匹配，错轨仍未达到 `sealed_no_publication`，脚本退出码为 1。交接时尚待复核。现已通过[独立代码复核](code-review.md)及[PM 集成验收](../W034-stage2-failure-closure.md)，主线合并版为 `814a1fd`。
 
 ## Git 身份
 

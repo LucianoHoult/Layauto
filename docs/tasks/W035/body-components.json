@@ -1,0 +1,230 @@
+{
+  "commit": "11a3a48af6dd487193eeb701ff9cf93c6ec0ef00",
+  "cases": [
+    {
+      "case": "normal",
+      "status": "success",
+      "nodes": 14,
+      "edges": 8,
+      "components": 6,
+      "terminals": 8,
+      "body": {
+        "MN0": {
+          "expected": "VSS",
+          "observed": [
+            "VSS"
+          ],
+          "claim": "VSS",
+          "claim_status": "equal",
+          "chain": "established",
+          "rule": "satisfied"
+        },
+        "MP0": {
+          "expected": "VDD",
+          "observed": [
+            "VDD"
+          ],
+          "claim": "VDD",
+          "claim_status": "equal",
+          "chain": "established",
+          "rule": "satisfied"
+        }
+      },
+      "issues": []
+    },
+    {
+      "case": "body_wrong_type",
+      "status": "error",
+      "nodes": 14,
+      "edges": 8,
+      "components": 6,
+      "terminals": 8,
+      "body": {
+        "MN0": {
+          "expected": "VSS",
+          "observed": [],
+          "claim": "VSS",
+          "claim_status": "indeterminate",
+          "chain": "indeterminate",
+          "rule": "indeterminate"
+        },
+        "MP0": {
+          "expected": "VDD",
+          "observed": [
+            "VDD"
+          ],
+          "claim": "VDD",
+          "claim_status": "equal",
+          "chain": "established",
+          "rule": "satisfied"
+        }
+      },
+      "issues": [
+        {
+          "code": "BodyUniqueMatchFailure",
+          "uri": "body/context.json",
+          "field": "/shapes/4"
+        },
+        {
+          "code": "BodyTypeMismatch",
+          "uri": "body/context.json",
+          "field": "/associations/0"
+        }
+      ]
+    },
+    {
+      "case": "body_disconnected",
+      "status": "error",
+      "nodes": 14,
+      "edges": 8,
+      "components": 6,
+      "terminals": 8,
+      "body": {
+        "MN0": {
+          "expected": "VSS",
+          "observed": [],
+          "claim": "VSS",
+          "claim_status": "indeterminate",
+          "chain": "indeterminate",
+          "rule": "indeterminate"
+        },
+        "MP0": {
+          "expected": "VDD",
+          "observed": [
+            "VDD"
+          ],
+          "claim": "VDD",
+          "claim_status": "equal",
+          "chain": "established",
+          "rule": "satisfied"
+        }
+      },
+      "issues": [
+        {
+          "code": "BodyContinuationMismatch",
+          "uri": "body/context.json",
+          "field": "/associations/0"
+        }
+      ]
+    },
+    {
+      "case": "body_ambiguous",
+      "status": "error",
+      "nodes": 14,
+      "edges": 8,
+      "components": 6,
+      "terminals": 8,
+      "body": {
+        "MN0": {
+          "expected": "VSS",
+          "observed": [],
+          "claim": "VSS",
+          "claim_status": "indeterminate",
+          "chain": "indeterminate",
+          "rule": "violation"
+        },
+        "MP0": {
+          "expected": "VDD",
+          "observed": [
+            "VDD"
+          ],
+          "claim": "VDD",
+          "claim_status": "equal",
+          "chain": "established",
+          "rule": "satisfied"
+        }
+      },
+      "issues": [
+        {
+          "code": "BodyUniqueMatchFailure",
+          "uri": "body/context.json",
+          "field": "/shapes/4"
+        },
+        {
+          "code": "BodyUniqueMatchFailure",
+          "uri": "body/context.json",
+          "field": "/associations/0"
+        },
+        {
+          "code": "BodyUniqueMatchFailure",
+          "uri": "body/context.json",
+          "field": "/associations/0/tap"
+        }
+      ]
+    },
+    {
+      "case": "body_enclosure",
+      "status": "error",
+      "nodes": 14,
+      "edges": 8,
+      "components": 6,
+      "terminals": 8,
+      "body": {
+        "MN0": {
+          "expected": "VSS",
+          "observed": [
+            "VSS"
+          ],
+          "claim": "VSS",
+          "claim_status": "equal",
+          "chain": "established",
+          "rule": "violation"
+        },
+        "MP0": {
+          "expected": "VDD",
+          "observed": [
+            "VDD"
+          ],
+          "claim": "VDD",
+          "claim_status": "equal",
+          "chain": "established",
+          "rule": "satisfied"
+        }
+      },
+      "issues": [
+        {
+          "code": "BodyTapEnclosureFailure",
+          "uri": "body/context.json",
+          "field": "/shapes/4"
+        }
+      ]
+    },
+    {
+      "case": "body_wrong_rail",
+      "status": "error",
+      "nodes": 14,
+      "edges": 8,
+      "components": 6,
+      "terminals": 8,
+      "body": {
+        "MN0": {
+          "expected": "VSS",
+          "observed": [
+            "VSS"
+          ],
+          "claim": "VDD",
+          "claim_status": "mismatch",
+          "chain": "established",
+          "rule": "violation"
+        },
+        "MP0": {
+          "expected": "VDD",
+          "observed": [
+            "VDD"
+          ],
+          "claim": "VDD",
+          "claim_status": "equal",
+          "chain": "established",
+          "rule": "satisfied"
+        }
+      },
+      "issues": [
+        {
+          "code": "BodyTargetRailMismatch",
+          "uri": "body/context.json",
+          "field": "/associations/0/expected_semantic_rail"
+        }
+      ]
+    }
+  ]
+}

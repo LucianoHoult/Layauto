@@ -1,0 +1,390 @@
+{
+  "source_revision": "11a3a48af6dd487193eeb701ff9cf93c6ec0ef00",
+  "python": "3.12.14",
+  "cases": [
+    {
+      "case": "mapping_many_to_one",
+      "contract_phase": "pre_context",
+      "contract_issue": "UnsupportedDeviceCardinality",
+      "contract": {
+        "terminal": "reject",
+        "eco_commit_count": 0,
+        "normal_export_manifest": false
+      },
+      "prepare_inputs": "InputsReady",
+      "run": "w032-mapping_many_to_one",
+      "component_error": null,
+      "phase": "terminal",
+      "revision": 2,
+      "lineage_head": null,
+      "terminal": {
+        "disposition": "reject",
+        "record_status": "precontext_failure",
+        "record_ref": "run_record:w032-mapping_many_to_one:6e466c70f2b9f246d7f8677eb5f8a2b0c05ae9f5456d5f0dbc8aafe7484790d8",
+        "failure_ref": "stage_failure:w032-mapping_many_to_one:b59e026d0d3aa6166379b044c5a90028ddf966b6e0e44eb6b0673f44ae008203",
+        "code": "UnsupportedDeviceCardinality",
+        "stage": "stage2",
+        "located": true,
+        "eco_commits": 0,
+        "has_manifest": false
+      },
+      "contract_matches": true,
+      "checkpoint": {
+        "ref": "checkpoint:w032-mapping_many_to_one:eaef4a1bde98bf3e41c76dc94971af8ff24bad8bac994e7dfcd61e4ddfc63904",
+        "outcome": "inputs_ready",
+        "tool_ref": "tool_run:w032-mapping_many_to_one:73a5188e54ba953fcc2e90903ddd83a27cc89b3d871c7823c964d6f3cbaa5bea",
+        "tool_status": "completed",
+        "parse_ref": "parse:w032-mapping_many_to_one:9e1fb478b86d67ac9e48856f05c375a13a0d0ae5b53bc0bd494d25741dc3b781",
+        "parse_status": "success",
+        "readable_evidence": [
+          "config",
+          "tech",
+          "policies",
+          "header",
+          "gds",
+          "source_cdl",
+          "target_cdl",
+          "body",
+          "query"
+        ],
+        "failure_ref": null,
+        "can_finalize_input_failure": false
+      },
+      "published_content_kinds": {
+        "attempt": 3,
+        "checkpoint": 1,
+        "closure": 1,
+        "evidence": 9,
+        "parse": 1,
+        "pipeline_result": 1,
+        "request": 1,
+        "run_record": 1,
+        "stage_failure": 1,
+        "tool_run": 1
+      },
+      "repository_equals_inputs_ready": false
+    },
+    {
+      "case": "body_wrong_rail",
+      "contract_phase": "sealed_no_publication",
+      "contract_issue": "BodyTargetRailMismatch",
+      "contract": {
+        "terminal": "reject",
+        "eco_commit_count": 0,
+        "normal_export_manifest": false
+      },
+      "prepare_inputs": "InputsReady",
+      "run": "w032-body_wrong_rail",
+      "component_error": null,
+      "phase": "terminal",
+      "revision": 2,
+      "lineage_head": null,
+      "terminal": {
+        "disposition": "reject",
+        "record_status": "precontext_failure",
+        "record_ref": "run_record:w032-body_wrong_rail:7c505831f206ecba840413a681fa3225e832864f308fbcec859ec76360809e84",
+        "failure_ref": "stage_failure:w032-body_wrong_rail:fae34414b82a769b19dcf8a4200a60922db4d3281d2b6298e35b94ca8e031a72",
+        "code": "BodyTargetRailMismatch",
+        "stage": "stage2",
+        "located": true,
+        "eco_commits": 0,
+        "has_manifest": false
+      },
+      "contract_matches": false,
+      "checkpoint": {
+        "ref": "checkpoint:w032-body_wrong_rail:5347f372e58c601ead5d270fba1ac1c9707964cae7adc5a1f3d8992c9b2ac718",
+        "outcome": "inputs_ready",
+        "tool_ref": "tool_run:w032-body_wrong_rail:4b092c51ac236e74a0854bdda2c2d41593b219b5f12c76612aa84d52183dda98",
+        "tool_status": "completed",
+        "parse_ref": "parse:w032-body_wrong_rail:0f72fee65cb2382eacf64a8a42d483cd25c6bf8cfc4f8d12adc7380b664ebc3c",
+        "parse_status": "success",
+        "readable_evidence": [
+          "config",
+          "tech",
+          "policies",
+          "header",
+          "gds",
+          "source_cdl",
+          "target_cdl",
+          "body",
+          "query"
+        ],
+        "failure_ref": null,
+        "can_finalize_input_failure": false
+      },
+      "published_content_kinds": {
+        "attempt": 3,
+        "checkpoint": 1,
+        "closure": 1,
+        "evidence": 9,
+        "parse": 1,
+        "pipeline_result": 1,
+        "request": 1,
+        "run_record": 1,
+        "stage_failure": 1,
+        "tool_run": 1
+      },
+      "repository_equals_inputs_ready": false
+    }
+  ],
+  "script_exit_code": 1,
+  "script_revision": "00c6ff7f79ae5ef19cbdd036c4437c0b8212b0df",
+  "additional_observe_cases": [
+    {
+      "case": "multifinger",
+      "contract_phase": "pre_context",
+      "contract_issue": "UnsupportedFingerCount",
+      "contract": {
+        "terminal": "reject",
+        "eco_commit_count": 0,
+        "normal_export_manifest": false
+      },
+      "prepare_inputs": "InputsReady",
+      "run": "w032-multifinger",
+      "component_error": null,
+      "phase": "terminal",
+      "revision": 2,
+      "lineage_head": null,
+      "terminal": {
+        "disposition": "reject",
+        "record_status": "precontext_failure",
+        "record_ref": "run_record:w032-multifinger:61483100f25f43146b6ac6db62ef69a61055ceee511cbdbc0a3955f5080ba09f",
+        "failure_ref": "stage_failure:w032-multifinger:7f0c8b8ece59c817768ffd1a4a73b524b1f4f13375f88a4f54dbf4c6a864ea08",
+        "code": "UnsupportedFingerCount",
+        "stage": "stage2",
+        "located": true,
+        "eco_commits": 0,
+        "has_manifest": false
+      },
+      "contract_matches": true,
+      "checkpoint": {
+        "ref": "checkpoint:w032-multifinger:a87979a4d16618460733249f5c2951439c896be80a7022843cb3fda48d5a86d0",
+        "outcome": "inputs_ready",
+        "tool_ref": "tool_run:w032-multifinger:d2487c517f336a8337c6bbfccc6a6b029ace28433c05653e1af79147a287657c",
+        "tool_status": "completed",
+        "parse_ref": "parse:w032-multifinger:5490b835303a620bbdeba5ec5780a745f01319243b16db5ad7a2824be29d3f59",
+        "parse_status": "success",
+        "readable_evidence": [
+          "config",
+          "tech",
+          "policies",
+          "header",
+          "gds",
+          "source_cdl",
+          "target_cdl",
+          "body",
+          "query"
+        ],
+        "failure_ref": null,
+        "can_finalize_input_failure": false
+      },
+      "published_content_kinds": {
+        "attempt": 3,
+        "checkpoint": 1,
+        "closure": 1,
+        "evidence": 9,
+        "parse": 1,
+        "pipeline_result": 1,
+        "request": 1,
+        "run_record": 1,
+        "stage_failure": 1,
+        "tool_run": 1
+      },
+      "repository_equals_inputs_ready": false
+    },
+    {
+      "case": "device_reduction",
+      "contract_phase": "pre_context",
+      "contract_issue": "UnsupportedDeviceReduction",
+      "contract": {
+        "terminal": "reject",
+        "eco_commit_count": 0,
+        "normal_export_manifest": false
+      },
+      "prepare_inputs": "InputsReady",
+      "run": "w032-device_reduction",
+      "component_error": null,
+      "phase": "terminal",
+      "revision": 2,
+      "lineage_head": null,
+      "terminal": {
+        "disposition": "reject",
+        "record_status": "precontext_failure",
+        "record_ref": "run_record:w032-device_reduction:819de57fca99546a1ed3bde91a8b61c1d7ad20875f0531b708092ee734d491cb",
+        "failure_ref": "stage_failure:w032-device_reduction:d65dc744966e849c50f0fa083a4179ef1a8f206f4b2fb8ac64fedbcfb865db29",
+        "code": "UnsupportedDeviceReduction",
+        "stage": "stage2",
+        "located": true,
+        "eco_commits": 0,
+        "has_manifest": false
+      },
+      "contract_matches": true,
+      "checkpoint": {
+        "ref": "checkpoint:w032-device_reduction:912a8c2b4595b0c6ea306d2245e7469d7e53b3d12b7013f477fb8333527d73ad",
+        "outcome": "inputs_ready",
+        "tool_ref": "tool_run:w032-device_reduction:aeb1a6a17973b9ac572139e7053900d057c9502d6897e62de3a4e0f3a8ca3c89",
+        "tool_status": "completed",
+        "parse_ref": "parse:w032-device_reduction:708bd7d1573a784c60a4377a91a72621992b8be3953073880c05a6a83c5fb677",
+        "parse_status": "success",
+        "readable_evidence": [
+          "config",
+          "tech",
+          "policies",
+          "header",
+          "gds",
+          "source_cdl",
+          "target_cdl",
+          "body",
+          "query"
+        ],
+        "failure_ref": null,
+        "can_finalize_input_failure": false
+      },
+      "published_content_kinds": {
+        "attempt": 3,
+        "checkpoint": 1,
+        "closure": 1,
+        "evidence": 9,
+        "parse": 1,
+        "pipeline_result": 1,
+        "request": 1,
+        "run_record": 1,
+        "stage_failure": 1,
+        "tool_run": 1
+      },
+      "repository_equals_inputs_ready": false
+    }
+  ],
+  "normal": {
+    "source_revision": "11a3a48af6dd487193eeb701ff9cf93c6ec0ef00",
+    "python": "3.12.14",
+    "platform": "Linux",
+    "PyYAML": "6.0.3",
+    "run": "w032-normal",
+    "run_links": {
+      "checkpoint_ref": "checkpoint:w032-normal:b2d7b8603ba61bd8e8fa25976b8db480e4e36433a551b994b54c84d9a2a379a2",
+      "closure_ref": "closure:w032-normal:ac19d6e13a4eed29c99655dc1bb33451417221a6af1e4ca12972e92f8b78d9b6",
+      "context_ref": "sealed_context:w032-normal:42c8f35ff907f8e50fe8628f261149ff8a144e9f75b52d3be4d3a157e0c9fa13",
+      "final_snapshot_ref": "snapshot:w032-normal:aaa5dc8510f61a23e45c0a86a4ef2f8c9296cdf89a017b3b056866d4199fc1f6",
+      "head_ref": "state_head:w032-normal:218517577edf2a750b35ff5fd8a9cc32f5c90dacd1536081ea61d5e02efeb504",
+      "id": "w032-normal",
+      "initialization_event_ref": "initialization_event:w032-normal:edf71bcf03c35a1a3eb0eea081ead574ec8472ab376458e15fc58c8e3155135b",
+      "ordered_commit_ids": [],
+      "planning_ref": "planning_audit:w032-normal:a6bfd2c95effaef5df6c7075529cca92b4437e4eb5f01ca6d5280efaa3120049",
+      "rule_ref": "rule_audit:w032-normal:57f2d75d35136e9823f6860b89d7b7d6b05377c678f599ee3cb98908b7f36fd9",
+      "run_record_ref": "run_record:w032-normal:c767a04fa5079986974b41bb81dc231bab1f08b8ac53a872804e7c72d5912793",
+      "snapshot_checkpoint_ref": "checkpoint:w032-normal:b2d7b8603ba61bd8e8fa25976b8db480e4e36433a551b994b54c84d9a2a379a2",
+      "status": "no_change",
+      "target_ref": "target_intent:w032-normal:16535c4d1e635423649f738b3879e54532f0145dcc11b7ec4c5cc8f4b8acac1b",
+      "version": 0
+    },
+    "version": 0,
+    "ordered_commit_ids": [],
+    "terminal_ref": "pipeline_result:w032-normal:9bafc53c79d64a7888beaa10f236ddc14e3f9a020034d732cad7036d4d443291",
+    "lifecycle_status": "terminal",
+    "deployment_disposition": "requires_review",
+    "head_status": "current",
+    "manifest_ref": "manifest:w032-normal:ef01c2dbbb5e79ecef7eab615a0297e7e2035a50098dd10006466e356ca0f282",
+    "validation_ref": "validation:w032-normal:adcc59eb92897210c31a1bd74f17dcfd143571ee5ed3b266d76878b9df26a3f2",
+    "reporting_ref": "reporting:w032-normal:a0e6723b3a49c777ba945d747c214b706b7004ba7d506a784818eb61b3264022",
+    "checks": {
+      "deferred": 5,
+      "pass": 6
+    },
+    "facts": {
+      "geometry": {
+        "shape": "MN",
+        "top": "INV_M1_SYNTH",
+        "stream_key": [
+          9,
+          0
+        ],
+        "dbu_nm": 1,
+        "bbox_nm": [
+          0,
+          48,
+          45,
+          58
+        ],
+        "area_nm2": 450,
+        "streams": {
+          "source.gds": {
+            "xy_dbu": [
+              0,
+              48,
+              45,
+              48,
+              45,
+              58,
+              0,
+              58,
+              0,
+              48
+            ],
+            "units_hex": [
+              "3e4189374bc6a7f0",
+              "3944b82fa09b5a53"
+            ]
+          },
+          "outputs/w032-normal/aaa5dc8510f61a23e45c0a86a4ef2f8c9296cdf89a017b3b056866d4199fc1f6/core/output.gds": {
+            "xy_dbu": [
+              0,
+              48,
+              45,
+              48,
+              45,
+              58,
+              0,
+              58,
+              0,
+              48
+            ],
+            "units_hex": [
+              "3e4189374bc6a7f0",
+              "3944b82fa09b5a53"
+            ]
+          }
+        },
+        "json_pointer": "/state/geometry/records/980c3d7f556927ce881f29bc12554b4c353a994895edbe05bf43ee774cc5169c",
+        "source": {
+          "byte_offset": 2352,
+          "column": null,
+          "field": null,
+          "line": null,
+          "record_index": 181,
+          "sha256": "97cf8d88771ff97f2cf189f6ae6a2fdcce585fc14f93c93d0ecf32326b415429",
+          "uri": "source.gds"
+        },
+        "independent_answer": "independent-design-answer.json#/local_scope/coordinates/MN"
+      },
+      "device": {
+        "instance": "MN0",
+        "raw_identity": "query/raw/iXref.temp:9 Q17 → MN0",
+        "cdl": {
+          "source.cdl": {
+            "line": 3,
+            "nfin_column": 23
+          },
+          "target.cdl": {
+            "line": 3,
+            "nfin_column": 51
+          },
+          "outputs/w032-normal/aaa5dc8510f61a23e45c0a86a4ef2f8c9296cdf89a017b3b056866d4199fc1f6/core/output.cdl": {
+            "line": 2,
+            "nfin_column": 23
+          }
+        },
+        "model": "TOY_N",
+        "terminals": {
+          "D": "Y",
+          "G": "A",
+          "S": "VSS",
+          "B": "VSS"
+        },
+        "nfin": 5,
+        "json_pointer": "/state/channels/comparisons/1/fields",
+        "independent_answer": "oracle.json#/semantic/devices/0"
+      }
+    }
+  }
+}
