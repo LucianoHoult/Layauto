@@ -382,7 +382,7 @@ class StageFailure:
     source: SourceRef | None = None
     completed: tuple[ContentRef, ...] = ()
     causes: tuple[ExceptionCause, ...] = ()
-    stage: Literal['stage1', 'stage4', 'stage5', 'run_record_freeze'] = 'stage1'
+    stage: Literal['stage1', 'stage2', 'stage4', 'stage5', 'run_record_freeze'] = 'stage1'
     schema_version: str = VERSION
     kind: Literal['stage_failure'] = field(default='stage_failure', init=False)
 
@@ -396,13 +396,13 @@ class StageFailure:
         if ((self.category == 'planning' and self.stage != 'stage4')
                 or (self.category == 'constraint' and self.stage != 'stage5')):
             raise ValueError('failure category does not match the failed stage')
-        if self.stage not in ('stage1', 'stage4', 'stage5', 'run_record_freeze'):
+        if self.stage not in ('stage1', 'stage2', 'stage4', 'stage5', 'run_record_freeze'):
             raise ValueError('invalid failure stage')
         if (self.stage == 'run_record_freeze') != (self.category == 'run_record_freeze'):
             raise ValueError('freeze failure stage/category mismatch')
         if self.source is not None and type(self.source) is not SourceRef:
             raise ValueError('invalid failure source')
-        kinds = ('tool_run', 'parse', 'evidence') if self.stage == 'stage1' else (
+        kinds = ('tool_run', 'parse', 'evidence') if self.stage in ('stage1', 'stage2') else (
             'tool_run', 'parse', 'evidence', 'planning_audit', 'rule_audit')
         _refs(self, 'completed', self.run_id, kinds)
         _sequence(self, 'causes', ExceptionCause)

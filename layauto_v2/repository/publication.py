@@ -22,7 +22,7 @@ from layauto_v2.domain.publication import (
     InputsReady, ParseAudit, PipelineResult, RunAttempt, RunRecord,
     RunRecordFreezeFailureClosure, RunRequest, StageFailure, ToolRunResult,
     WithRunRecordClosure, exception_causes, safe_exception_message,
-    safe_exception_type, STAGE5_VERSION, AuditBinding, FailureCategory, PreparedStage5, Stage5Request,
+    STAGE5_VERSION, AuditBinding, FailureCategory, PreparedStage5, Stage5Request,
     Stage5RecordClosure, Stage5FreezeFailureClosure, Stage5RunRecord, PlanningAudit, RuleAudit,
     STAGE6_VERSION, FinalizePipelineRequest, Stage6PipelineResult,
 )
@@ -258,14 +258,16 @@ class PublicationRepository:
         with self._lock:
             return dict(self._root.heads).get(lineage_id)
 
-    def _stage2_replay(self, root: _Root, request: Stage2Request) -> SealedContext | None:
+    def _stage2_replay(self, root: _Root, request: Stage2Request) -> SealedContext | PipelineResult | None:
         replay = self._replay(root, request.operation, request.run_id, request.idempotency_key,
                               record_digest(request))
+        if type(replay) is PipelineResult and request.operation == 'initialize':
+            return replay
         if replay is not None and not isinstance(replay, SealedContext):
             raise RepositoryConflict('RefConflict', 'invalid Stage 2 receipt')
         return replay
 
-    def replay_stage2(self, request: Stage2Request) -> SealedContext | None:
+    def replay_stage2(self, request: Stage2Request) -> SealedContext | PipelineResult | None:
         """Recover the result before a caller spends time rebuilding a checked candidate."""
         with self._lock:
             return self._stage2_replay(self._root, request)
@@ -344,6 +346,8 @@ class PublicationRepository:
             if request != prepared.request or request.operation != 'initialize':
                 raise RepositoryConflict('BindingConflict', 'prepared baseline belongs to a different request')
             if replay is not None:
+                if not isinstance(replay, SealedContext):
+                    raise RepositoryConflict('TransitionConflict', 'Stage 2 already ended in rejection')
                 return replay
             attempt, checkpoint = self._stage2_base(root, request)
             if self._capture_binding(root, checkpoint) != prepared.snapshot.binding:
@@ -365,6 +369,8 @@ class PublicationRepository:
             root = self._root
             replay = self._stage2_replay(root, request)
             if replay is not None:
+                if not isinstance(replay, SealedContext):
+                    raise RepositoryConflict('TransitionConflict', 'Stage 2 already ended in rejection')
                 return replay
             attempt, checkpoint = self._stage2_base(root, request)
             head_ref = dict(root.heads)[request.lineage_id]
@@ -644,33 +650,64 @@ class PublicationRepository:
             if checkpoint is None or checkpoint.outcome != 'failure' or checkpoint.finalize_request != request:
                 raise RepositoryConflict('CheckpointConflict', 'finalization must replay the frozen input decision')
             contents = dict(root.contents)
-            closure: WithRunRecordClosure | RunRecordFreezeFailureClosure
-            try:
-                self._fault('finalize.freeze')
-                record = RunRecord(request.run_id, request.failure_ref, request.completed)
-                record_ref = self._put(contents, record)
-            except Exception as exc:
-                # The sole no-RunRecord escape hatch. The original stage failure
-                # remains separately addressable alongside this construction failure.
-                freeze_failure = StageFailure(request.run_id, 'run_record_freeze',
-                                              'RunRecordFreezeFailure', safe_exception_message(exc) or safe_exception_type(exc),
-                                              completed=request.completed, causes=exception_causes(exc),
-                                              stage='run_record_freeze')
-                freeze_ref = self._put(contents, freeze_failure)
-                closure = RunRecordFreezeFailureClosure(request.run_id, request.failure_ref,
-                                                         freeze_ref, request.completed)
-            else:
-                closure = WithRunRecordClosure(request.run_id, record_ref,
-                                                request.failure_ref, request.completed)
-            closure_ref = self._put(contents, closure)
-            result = PipelineResult(request.run_id, closure_ref)
-            result_ref = self._put(contents, result)
-            updated = replace(attempt, revision=attempt.revision + 1,
-                              phase='terminal', terminal_ref=result_ref)
-            entry = _Replay(request.operation_kind, request.run_id, request.idempotency_key,
-                            request_digest, result_ref)
-            self._commit(root, contents, updated, entry, 'finalize')
-            return result
+            return self._close_precontext(root, contents, attempt, request.failure_ref, request.completed,
+                                          request.operation_kind, request.idempotency_key, request_digest)
+
+    def _reject_stage2(self, request: Stage2Request, failure: StageFailure) -> PipelineResult:
+        """Finalize an assembly refusal without replacing the successful input checkpoint."""
+        with self._lock:
+            root = self._root
+            replay = self._stage2_replay(root, request)
+            if replay is not None:
+                if type(replay) is not PipelineResult:
+                    raise RepositoryConflict('TransitionConflict', 'Stage 2 already sealed')
+                closure = self._read(root, replay.closure_ref)
+                if (not isinstance(closure, (WithRunRecordClosure, RunRecordFreezeFailureClosure))
+                        or closure.failure_ref != content_ref(failure)):
+                    raise RepositoryConflict('IdempotencyConflict', 'Stage 2 failure differs from the saved decision')
+                return replay
+            attempt, checkpoint = self._stage2_base(root, request)
+            if (request.operation != 'initialize' or failure.stage != 'stage2'
+                    or failure.run_id != request.run_id or failure.completed != checkpoint.completed):
+                raise RepositoryConflict('BindingConflict', 'Stage 2 failure differs from the current capture')
+            sources = self._capture_binding(root, checkpoint)['sources']
+            source = failure.source
+            if (not isinstance(sources, FrozenMap) or source is None or source.sha256 is None
+                    or sources.get(source.uri) != source.sha256):
+                raise RepositoryConflict('SourceConflict', 'Stage 2 failure must locate a captured input')
+            contents = dict(root.contents)
+            failure_ref = self._put(contents, failure)
+            return self._close_precontext(root, contents, attempt, failure_ref, checkpoint.completed,
+                                          request.operation, request.idempotency_key, record_digest(request))
+
+    def _close_precontext(self, root: _Root, contents: dict[ContentRef, bytes], attempt: RunAttempt,
+                          failure_ref: ContentRef, completed: tuple[ContentRef, ...],
+                          operation: str, key: str, request_digest: str) -> PipelineResult:
+        """Both guards have resolved the input audits. Publish all siblings and the receipt together."""
+        run_id = attempt.run_id
+        closure: WithRunRecordClosure | RunRecordFreezeFailureClosure
+        try:
+            self._fault('finalize.freeze')
+            record = RunRecord(run_id, failure_ref, completed)
+        except RepositoryConflict:
+            raise
+        except Exception as exc:
+            freeze_failure = StageFailure(run_id, 'run_record_freeze', 'RunRecordFreezeFailure',
+                                          safe_exception_message(exc), completed=completed,
+                                          causes=exception_causes(exc), stage='run_record_freeze')
+            freeze_ref = self._put(contents, freeze_failure)
+            closure = RunRecordFreezeFailureClosure(run_id, failure_ref, freeze_ref, completed)
+        else:
+            # A write failure must abort publication, never authorize a recordless closure.
+            record_ref = self._put(contents, record)
+            closure = WithRunRecordClosure(run_id, record_ref, failure_ref, completed)
+        closure_ref = self._put(contents, closure)
+        result = PipelineResult(run_id, closure_ref)
+        result_ref = self._put(contents, result)
+        updated = replace(attempt, revision=attempt.revision + 1, phase='terminal', terminal_ref=result_ref)
+        entry = _Replay(operation, run_id, key, request_digest, result_ref)
+        self._commit(root, contents, updated, entry, 'finalize')
+        return result
 
     @classmethod
     def _typed_record(cls, root: _Root, ref: ContentRef, expected: type[_Record]) -> _Record:

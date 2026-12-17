@@ -1,0 +1,126 @@
+[
+  {
+    "case": "multifinger",
+    "contract_phase": "pre_context",
+    "contract_issue": "UnsupportedFingerCount",
+    "contract": {
+      "terminal": "reject",
+      "eco_commit_count": 0,
+      "normal_export_manifest": false
+    },
+    "prepare_inputs": "InputsReady",
+    "run": "w032-multifinger",
+    "component_error": {
+      "exception": "Stage2AssemblyError",
+      "stage": "terminal_relations",
+      "code": "UnsupportedFingerCount",
+      "message": "finger_count is outside the selected source subset",
+      "source": {
+        "uri": "source.cdl",
+        "sha256": "15b8ab3d1acb1e5ee3ad6a34cb5bf9581353442c33e81fefb27699c3c7096c58",
+        "field": null,
+        "line": 3,
+        "column": 30,
+        "byte_offset": 134,
+        "record_index": null
+      }
+    },
+    "phase": "unsealed",
+    "revision": 1,
+    "lineage_head": null,
+    "terminal": null,
+    "contract_matches": false,
+    "checkpoint": {
+      "ref": "checkpoint:w032-multifinger:52d7ab8dd47af375c712d9a4fb8c369b41992776057645aa195e27945a287851",
+      "outcome": "inputs_ready",
+      "tool_ref": "tool_run:w032-multifinger:aa1187aabcee92891e1c51808675aebb193cf04b340fcfd107f8a7707c3ab87e",
+      "tool_status": "completed",
+      "parse_ref": "parse:w032-multifinger:4164057f45a71b0e47bd8cab8f36239f7185a3002bf008151feb6e217b940c16",
+      "parse_status": "success",
+      "readable_evidence": [
+        "config",
+        "tech",
+        "policies",
+        "header",
+        "gds",
+        "source_cdl",
+        "target_cdl",
+        "body",
+        "query"
+      ],
+      "failure_ref": null,
+      "can_finalize_input_failure": false
+    },
+    "published_content_kinds": {
+      "attempt": 2,
+      "checkpoint": 1,
+      "evidence": 9,
+      "parse": 1,
+      "request": 1,
+      "tool_run": 1
+    },
+    "repository_equals_inputs_ready": true
+  },
+  {
+    "case": "device_reduction",
+    "contract_phase": "pre_context",
+    "contract_issue": "UnsupportedDeviceReduction",
+    "contract": {
+      "terminal": "reject",
+      "eco_commit_count": 0,
+      "normal_export_manifest": false
+    },
+    "prepare_inputs": "InputsReady",
+    "run": "w032-device_reduction",
+    "component_error": {
+      "exception": "Stage2AssemblyError",
+      "stage": "terminal_relations",
+      "code": "UnsupportedDeviceReduction",
+      "message": "additional layout devices require forbidden reduction",
+      "source": {
+        "uri": "query/raw/iXref.temp",
+        "sha256": "1c2792c0e1a60f52db823e88730c8fef111f548bf7ce3ccb480cc47d81c436d7",
+        "field": null,
+        "line": 11,
+        "column": null,
+        "byte_offset": null,
+        "record_index": null
+      }
+    },
+    "phase": "unsealed",
+    "revision": 1,
+    "lineage_head": null,
+    "terminal": null,
+    "contract_matches": false,
+    "checkpoint": {
+      "ref": "checkpoint:w032-device_reduction:769df08823b400103d0719c520ad2e6534ac7c6d934381c4b3193f64a3e4962b",
+      "outcome": "inputs_ready",
+      "tool_ref": "tool_run:w032-device_reduction:991c019aabb234b2580fa001c08da23a31936fa0d34dedc2ed1bcc6db876c91b",
+      "tool_status": "completed",
+      "parse_ref": "parse:w032-device_reduction:514fe31f9a0666c2172e71a79f1e295df98a30797ee3cc29f988f32290c352eb",
+      "parse_status": "success",
+      "readable_evidence": [
+        "config",
+        "tech",
+        "policies",
+        "header",
+        "gds",
+        "source_cdl",
+        "target_cdl",
+        "body",
+        "query"
+      ],
+      "failure_ref": null,
+      "can_finalize_input_failure": false
+    },
+    "published_content_kinds": {
+      "attempt": 2,
+      "checkpoint": 1,
+      "evidence": 9,
+      "parse": 1,
+      "request": 1,
+      "tool_run": 1
+    },
+    "repository_equals_inputs_ready": true
+  }
+]
