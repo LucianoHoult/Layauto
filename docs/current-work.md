@@ -4,7 +4,9 @@
 
 ## 当前节点
 
-**[W034](tasks/W034-stage2-failure-closure.md) 已通过 [PR #110](https://github.com/LucianoHoult/Layauto/pull/110) 合入 main，合并版为 `814a1fd`。** [W035](tasks/W035-body-rejection-phase.md) 进入[方案复核](tasks/W035/plan.md)，开发分支为 `codex/w035-body-rejection-phase`。外部关系错误仍在封存前拒绝，类型不符的主因也有偏差。[W032 M1 核验](tasks/W032-m1-no-change-acceptance.md)继续保留这两项阻塞。
+**[W034](tasks/W034-stage2-failure-closure.md) 已通过 [PR #110](https://github.com/LucianoHoult/Layauto/pull/110) 合入 main，合并版为 `814a1fd`。** [W035](tasks/W035-body-rejection-phase.md) 的[首轮复核](tasks/W035/plan-review.md)要求修订。[第二版方案](tasks/W035/plan.md)待独立复核，开发分支为 `codex/w035-body-rejection-phase`。外部关系错误仍在封存前拒绝，类型不符的主因也有偏差。[W032 M1 核验](tasks/W032-m1-no-change-acceptance.md)继续保留这两项阻塞。
+
+[W036](tasks/W036-export-eligibility.md) 单列内部写盘资格检查，尚未实施。公开导出拒绝仍归 W035 验收。
 
 **并行工作。** [M1 服务器初测](environment/m1-server-trial.md) 使用固定版本记录反馈。[W033](tasks/W033-m2-first-shrink.md) 在独立 M2 分支开发首个缩减目标判定。
 

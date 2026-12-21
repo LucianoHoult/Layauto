@@ -1,0 +1,92 @@
+{
+  "commit": "36ffc62c18ec7112459208e50618529b56d5d91c",
+  "python": "3.12.14",
+  "yaml": "6.0.4",
+  "cases": [
+    {
+      "case": "partial",
+      "issues": [
+        [
+          "BodyTargetRailMismatch",
+          "/associations/0/local_rail"
+        ]
+      ],
+      "body": {
+        "MN0": "indeterminate",
+        "MP0": "equal"
+      }
+    },
+    {
+      "case": "type",
+      "issues": [
+        [
+          "BodyUniqueMatchFailure",
+          "/shapes/4"
+        ],
+        [
+          "BodyTypeMismatch",
+          "/associations/0"
+        ]
+      ],
+      "body": {
+        "MN0": "indeterminate",
+        "MP0": "equal"
+      }
+    },
+    {
+      "case": "partial+type",
+      "issues": [
+        [
+          "BodyUniqueMatchFailure",
+          "/shapes/4"
+        ],
+        [
+          "BodyTypeMismatch",
+          "/associations/0"
+        ]
+      ],
+      "body": {
+        "MN0": "indeterminate",
+        "MP0": "equal"
+      }
+    },
+    {
+      "case": "claim+li",
+      "issues": [
+        [
+          "BodyTargetRailMismatch",
+          "/associations/0/expected_semantic_rail"
+        ],
+        [
+          "BodyTypeMismatch",
+          "/associations/1"
+        ]
+      ],
+      "body": {
+        "MN0": "equal",
+        "MP0": "indeterminate"
+      }
+    },
+    {
+      "case": "absent",
+      "issues": [],
+      "body": {
+        "MN0": "unknown",
+        "MP0": "equal"
+      }
+    },
+    {
+      "case": "orphan",
+      "issues": [
+        [
+          "BodyUniqueMatchFailure",
+          "/shapes/6"
+        ]
+      ],
+      "body": {
+        "MN0": "equal",
+        "MP0": "equal"
+      }
+    }
+  ]
+}

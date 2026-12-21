@@ -30,7 +30,7 @@ Python 3.12.14、PyYAML 6.0.4 下，[八案终态](body-readback.json)有三案�
 
 ## 复现
 
-从受测产品根目录运行，设 `probe_dir=docs/tasks/W035`，如单独放置脚本，需同时保留同目录下的 `body-components.json`。在受审的 W034 上验证修复前行为，在 W035 上复跑时另存结果。第一条命令检查端子组件，第二条按运行编号回读，任一合同不符时退出 1。
+从受测产品根目录运行，设 `probe_dir=docs/tasks/W035`，如单独放置脚本，请保留同目录的探针依赖。在受审的 W034 上验证修复前行为，在 W035 上复跑时另存结果。第一条命令检查端子组件，第二条按运行编号回读，任一合同不符时退出 1。
 
 ```sh
 PYTHONPATH=.:tests/contracts python -B "$probe_dir/inspect_relations.py" > components.json
@@ -55,4 +55,35 @@ python -B docs/tasks/W035/check_boundaries.py mixed
 
 修复后重跑以上两组及 `python -B docs/tasks/W035/check_boundaries.py wrong-rail`，三组都应退出 0。第三组对真正的错轨重复 C14 对照的复用、重放、导出和改绑检查。旧版不具备错轨封存条件，本轮未用 C14 的结果替代此组。
 
-[八案脚本](check_body.py)在取得封存结果后还会核对审计引用、问题位置和实际阶段。按待复核方案，未接续、多义、类型错误不得声称已执行规则，错轨与包围不足要读回完整的十条规则及对应的 T04 或 T05 违规。新增判断用五组模拟记录做过正反检查。基线上的五案均未封存，须在修复后用实际运行验证该分支。此检查用于评估方案，不变更 W003 判据。
+[首版八案脚本](https://github.com/LucianoHoult/Layauto/blob/d337eb3cd71c5d1b4e696ee9bc737058dcb27c96/docs/tasks/W035/check_body.py)在取得封存结果后还会核对审计引用、问题位置和实际阶段。按待复核方案，未接续、多义、类型错误不得声称已执行规则，错轨与包围不足要读回完整的十条规则及对应的 T04 或 T05 违规。新增判断用五组模拟记录做过正反检查。基线上的五案均未封存，须在修复后用实际运行验证该分支。此检查用于评估方案，不变更 W003 判据。
+
+
+## 第二版复核准备
+
+在 GitHub 分支核实 `36ffc62` 只新增[首轮复核](plan-review.md)。产品、测试和 pyproject.toml 的 Git 对象仍为 `fceab7d`、`d3cd123`、`b0051b7`。本次在该提交上仅修改文档和 PM 探针。实跑环境为 Linux、Python 3.12.14、PyYAML 6.0.4、pytest 9.2.0。
+
+```sh
+export PYTHONPATH=.:tests/contracts
+python -B docs/tasks/W035/probe_scope.py
+python -B -m pytest -p no:cacheprovider -q tests/contracts/test_w027_cases.py::test_rule_violations_retain_independently_measurable_shapes -k c15
+python -B docs/tasks/W035/check_probe.py
+python -B docs/tasks/W035/check_body.py --jobs 2
+```
+
+**R1、R3 复现。** [输入变换](probe_scope.py)使用 W027 正常样本的临时副本，移除可选缓存。各案只共享未改变的 W010 本地几何，query 和 body 经实际读取与归一化。见[六案原始读回](scope-baseline.json)。该脚本只采集 W014 组件现状，退出 0 不表示满足 W035。
+
+| 变体 | 实际读回 |
+| --- | --- |
+| partial | 45.05 nm 右界触发指向 local_rail 的 BodyTargetRailMismatch |
+| type、partial+type | 两案均只见匹配失败和类型错误，后者漏掉独立的本地错误 |
+| claim+li | MN0 声明冲突排在 MP0 的本地类型错误之前，关闭直接取第一项会误报 |
+| absent | 仅保留 LI，MN0.B 为 unknown，无错绑诊断 |
+| orphan | 两条 B 端均 equal，仍报告 /shapes/6 未引用 tap 的匹配失败 |
+
+**R2 实物对照。** C15 用例 1 项通过，另两个参数未选。它从 GDS 读取偏移 2096、1648 的两个图形，核实 −3 nm 余量、1 nm 门槛和 T05 单项违规，并从运行读回 Stage 5 失败。C15 叠加错轨须待 W035 实施后另验。
+
+**R5 脚本复验。** [校验器自测](check_probe.py)只使用内存中的读取对象和输入文件副本。五案的模拟调用次数对照均通过。错轨和外部包围各拒绝九组变造审计，覆盖其余规则未执行、未判定、异常、额外违规、无观测、三处摘要不符和余量错误。两案还会拒绝漏调、重复调用及错版本。这些结果仅证明校验器能识别所列反例，不能证明产品已经封存这五案。
+
+**八案复跑。** 使用第二版 [check_body.py](check_body.py) 在 `36ffc62` 的产品树运行，退出码 1。[本次读回](readback-v2-baseline.json)新增的 rule_calls 八案均为 0，均未到达规则检查。逐案剔除该新增字段后，八项记录与[原始读回](body-readback.json)完全一致。三项 Stage 1 拒绝符合合同，五项外部反例仍在 Stage 2 提前拒绝，其中错型主因仍有偏差。实际封存后的调用计数与物理观测须待产品实施后核验。
+
+**复用范围。** R2 清单 389 项仍匹配。按相同受测源采用首轮独立复核的 W032、混合坐标、C14 和内部写盘反例，未重复这些探针、双解释器全量、构建或安装。产品、测试、依赖或绑定规则有变化时复跑受影响组合。R6 的内部资格问题由 [W036](../W036-export-eligibility.md) 另行验证。
