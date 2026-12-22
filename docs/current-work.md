@@ -4,7 +4,7 @@
 
 ## 当前节点
 
-**[W034](tasks/W034-stage2-failure-closure.md) 已通过 [PR #110](https://github.com/LucianoHoult/Layauto/pull/110) 合入 main，合并版为 `814a1fd`。** [W035](tasks/W035-body-rejection-phase.md) 的[首轮复核](tasks/W035/plan-review.md)要求修订。[第二版方案](tasks/W035/plan.md)待独立复核，开发分支为 `codex/w035-body-rejection-phase`。外部关系错误仍在封存前拒绝，类型不符的主因也有偏差。[W032 M1 核验](tasks/W032-m1-no-change-acceptance.md)继续保留这两项阻塞。
+**[W034](tasks/W034-stage2-failure-closure.md) 已通过 [PR #110](https://github.com/LucianoHoult/Layauto/pull/110) 合入 main，合并版为 `814a1fd`。** [W035](tasks/W035-body-rejection-phase.md) 的[第二版方案](tasks/W035/plan.md)已获[独立复核通过](tasks/W035/plan-review-v2.md)，当前阶段为**可执行**。在[任务卡](tasks/W035-body-rejection-phase.md#实施交接)接手，开发分支为 `codex/w035-body-rejection-phase`。外部关系错误仍在封存前拒绝，类型不符的主因也有偏差。[W032 M1 核验](tasks/W032-m1-no-change-acceptance.md)继续保留这两项阻塞。
 
 [W036](tasks/W036-export-eligibility.md) 单列内部写盘资格检查，尚未实施。公开导出拒绝仍归 W035 验收。
 
@@ -104,7 +104,7 @@
 
 ## 整体进度与下一步
 
-主线为 M0 准入准备 → M1 保真无变化闭环 → M2 首次实际 shrink → M3 多器件整轮覆盖 → M4 可复现首版验收。**当前在 M1 验收阶段。** 合成样本已从文件读取走通第 0 版发布、十条必需规则、无修改关闭、导出、回读、报告和终态。W034 补齐封存前失败记录。下一步核对 W035 的封存条件、关联错误主因和稳定基线。
+主线为 M0 准入准备 → M1 保真无变化闭环 → M2 首次实际 shrink → M3 多器件整轮覆盖 → M4 可复现首版验收。**当前在 M1 验收阶段。** 合成样本已从文件读取走通第 0 版发布、十条必需规则、无修改关闭、导出、回读、报告和终态。W034 补齐封存前失败记录。当前实施任务为 W035，需修复封存条件和关联错误主因，验证稳定基线及公开导出拒绝。
 
 | M1内的能力 | 当前结果 / 后续归属 |
 | --- | --- |

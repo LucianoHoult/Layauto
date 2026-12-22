@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import yaml
+from docs.tasks.W022.review_probe import read_rectangles
 from layauto_v2 import constraints, pipeline
 from layauto_v2.domain.policy import BODY, CONTACT_ENCLOSURE, REQUIRED_M1_RULES, TERMINAL_GRAPH
 from layauto_v2.domain.publication import (
@@ -31,7 +32,48 @@ PRIMARY_FIELDS = {
 }
 
 
-def rule_evidence(checks, required, site):
+def expected_objects(site, doc, state):
+    """Locate W003 MN0 independently of T04/T08 and of the selected terminal row."""
+    geometry, graph = state['geometry'], state['connectivity']
+    gds = site / 'source.gds'
+    digest = sha256(gds.read_bytes()).hexdigest()
+    stream = read_rectangles(gds)
+    assoc = doc['associations'][0]
+    if assoc['device'] != 'MN0' or digest != doc['source_gds']['sha256']:
+        return None
+
+    def local(identity, layer, stream_layer):
+        bindings = [r for r in doc['local_bindings'] if r['id'] == identity and r['layer'] == layer]
+        if len(bindings) != 1:
+            return None
+        # W003 has 1 nm per DBU, BODY_N 10/0 and M1 9/0.
+        bounds = tuple(bindings[0]['bbox'])
+        offsets = [k for k, row in stream.items() if row == (stream_layer, 0, bounds)]
+        if len(offsets) != 1:
+            return None
+        records = [key for key, row in geometry['records'].items()
+                   if row['layer'] == layer and row['rect'] == bounds and row['source']['uri'] == 'source.gds'
+                   and row['source']['byte_offset'] == offsets[0] and row['source']['sha256'] == digest]
+        return records[0] if len(records) == 1 else None
+
+    body = local(assoc['local_body'], 'BODY_N', 10)
+    rail = local(assoc['local_rail'], 'M1', 9)
+    if not body or not rail:
+        return None
+    # Body regions are carried by graph nodes even when absent from effective_by_record.
+    regions = {key for key, row in geometry['regions'].items() if row['owner_id'] == body}
+    nodes = [key for key, row in graph['nodes'].items() if row['layer'] == 'BODY_N' and row['region_id'] in regions]
+    if len(nodes) != 1:
+        return None
+    components = [key for key, members in graph['components'].items() if nodes[0] in members]
+    if len(components) != 1:
+        return None
+    return {BODY: ('MN0', body, assoc['external_body'], assoc['tap'], assoc['external_rail'], rail),
+            CONTACT_ENCLOSURE: (assoc['tap'], assoc['external_rail']),
+            TERMINAL_GRAPH: ('MN0', 'B', nodes[0], components[0])}
+
+
+def rule_evidence(checks, required, site, state):
     """For the two single-fault fixtures, require nine passes and three physical witnesses."""
     by_id = {row['id']: row for row in checks}
     if len(checks) != len(REQUIRED_M1_RULES) or set(by_id) != set(REQUIRED_M1_RULES):
@@ -40,7 +82,11 @@ def rule_evidence(checks, required, site):
         return False
     raw = (site / 'body/context.json').read_bytes()
     digest = sha256(raw).hexdigest()
-    shapes = {shape['id']: shape['bbox'] for shape in json.loads(raw)['shapes']}
+    doc = json.loads(raw)
+    objects = expected_objects(site, doc, state)
+    if objects is None:
+        return False
+    shapes = {shape['id']: shape['bbox'] for shape in doc['shapes']}
     x, y, xx, yy = shapes['TN.ext']
     a, b, aa, bb = shapes['MN.ext']
     margins = x - a, y - b, aa - xx, bb - yy
@@ -48,7 +94,8 @@ def rule_evidence(checks, required, site):
     def witness(rule, kind, ids, fields):
         hits = [o for o in by_id[rule].get('observations', ())
                 if o['kind'] == kind and tuple(o['object_ids'][:len(ids)]) == ids]
-        if len(hits) != 1 or hits[0]['status'] != by_id[rule]['status']:
+        if (len(hits) != 1 or tuple(hits[0]['object_ids']) != objects[rule]
+                or hits[0]['status'] != by_id[rule]['status']):
             return None
         actual = {s['field'] for s in hits[0]['sources']
                   if s['uri'] == 'body/context.json' and s['sha256'] == digest}
@@ -86,7 +133,8 @@ def sealed_evidence(repo, attempt, head, terminal, record, failure, name, calls,
         version, = calls
         if not (version.version == 0 and version.context_ref == attempt.context_ref
                 and version.checkpoint_ref == attempt.checkpoint_ref and version.head_ref == head
-                and version.snapshot_ref == record.final_snapshot_ref and rule_evidence(audit.checks, required, site)):
+                and version.snapshot_ref == record.final_snapshot_ref and
+                rule_evidence(audit.checks, required, site, repo.read(record.final_snapshot_ref).state)):
             return False
     return (planning.binding == audit.binding == record.binding and bool(audit.issues)
             and audit.issues[0].code == failure.code and audit.issues[0].sources[0] == failure.source)
