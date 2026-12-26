@@ -4,11 +4,12 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
+from fractions import Fraction
 from itertools import combinations
 
 from layauto_v2.domain.codec import FrozenMap
 from layauto_v2.domain.evidence import SourceRef
-from layauto_v2.domain.geometry import mapping, sequence, source_value, text
+from layauto_v2.domain.geometry import integer, mapping, sequence, source_value, text
 from layauto_v2.domain.policy import BODY, CONTACT_ENCLOSURE, LI_SPACING, M1_SPACING, REQUIRED_M1_RULES
 from layauto_v2.domain.publication import (
     EXTERNAL_BODY_ISSUES_VERSION, AuditBinding, AuditIssue, RuleAudit,
@@ -17,7 +18,7 @@ from layauto_v2.domain.publication import (
 from layauto_v2.domain.source_location import ref_from_location
 from layauto_v2.tech.rules import RuleRecord
 
-from .result import MissingRule, PairMeasurement, RuleCheck, RuleReport, ShapeWitness
+from .result import MissingRule, Observation, PairMeasurement, RuleCheck, RuleReport, ShapeWitness
 
 
 def _shape(shape: ShapeWitness) -> FrozenMap:
@@ -114,41 +115,261 @@ def _external_audit_issue(item: FrozenMap) -> AuditIssue:
     return AuditIssue(text(item['code']), text(item['message']), (ref_from_location(mapping(item['source'])),))
 
 
-def _matches_rule_evidence(item: FrozenMap, check: RuleCheck) -> bool:
-    check_kind = text(item['check'])
-    item_source = ref_from_location(mapping(item['source']))
-    if check_kind == 'external_rail_claim':
-        if check.rule.id != BODY or check.status != 'violation' or check.issue is not None:
+def _exact_num(value: object) -> Fraction | None:
+    if type(value) is int:
+        return Fraction(value)
+    if type(value) is Fraction:
+        return value
+    return None
+
+
+def _exact_quad(value: object) -> tuple[Fraction, Fraction, Fraction, Fraction] | None:
+    if type(value) is not tuple or len(value) != 4:
+        return None
+    n0, n1, n2, n3 = (_exact_num(v) for v in value)
+    if n0 is None or n1 is None or n2 is None or n3 is None:
+        return None
+    return n0, n1, n2, n3
+
+
+def _valid_box(box: tuple[Fraction, Fraction, Fraction, Fraction] | None) -> bool:
+    return box is not None and box[0] < box[2] and box[1] < box[3]
+
+
+def _matches_tap_enclosure_obs(
+    obs: Observation,
+    *,
+    tap_id: str,
+    req_side: str | None,
+    side_candidates: dict[str, str],
+    rule_threshold: int,
+    rule_param_src: SourceRef,
+    item_source: SourceRef,
+    expected_margins: tuple[Fraction, Fraction, Fraction, Fraction] | None = None,
+    expected_tap_layer: str | None = None,
+    expected_tap_bbox: object = None,
+    expected_cond_bbox_by_id: dict[str, object] | None = None,
+    expected_cond_src_by_id: dict[str, SourceRef] | None = None,
+) -> bool:
+    if obs.kind != 'external_enclosure' or obs.status != 'violation':
+        return False
+    facts = obs.facts
+    side = facts.get('side')
+    if type(side) is not str or side not in ('body', 'rail'):
+        return False
+    if req_side is not None and side != req_side:
+        return False
+    cand_id = side_candidates[side]
+    if obs.object_ids != (tap_id, cand_id) or facts.get('candidate_ids') != (cand_id,):
+        return False
+    conn_layer = facts.get('connector_layer')
+    if type(conn_layer) is not str or conn_layer not in ('BTAP_N', 'BTAP_P'):
+        return False
+    if expected_tap_layer is not None and conn_layer != expected_tap_layer:
+        return False
+    exp_side_layer = 'M1' if side == 'rail' else ('BODY_N' if conn_layer == 'BTAP_N' else 'BODY_P')
+    if facts.get('side_layer') != exp_side_layer:
+        return False
+    obs_th = facts.get('threshold_nm')
+    if type(obs_th) is not int or obs_th != rule_threshold:
+        return False
+    margins = _exact_quad(facts.get('margins_nm'))
+    if margins is None or min(margins) >= rule_threshold:
+        return False
+    if expected_margins is not None and margins != expected_margins:
+        return False
+    conn_box = _exact_quad(facts.get('connector_bbox_nm'))
+    cond_box = _exact_quad(facts.get('conductor_bbox_nm'))
+    if not _valid_box(conn_box) or not _valid_box(cond_box):
+        return False
+    assert conn_box is not None and cond_box is not None
+    geom_margins = (
+        conn_box[0] - cond_box[0],
+        conn_box[1] - cond_box[1],
+        cond_box[2] - conn_box[2],
+        cond_box[3] - conn_box[3],
+    )
+    if margins != geom_margins:
+        return False
+    if expected_tap_bbox is not None and facts.get('connector_bbox_nm') != expected_tap_bbox:
+        return False
+    if expected_cond_bbox_by_id is not None and facts.get('conductor_bbox_nm') != expected_cond_bbox_by_id.get(cand_id):
+        return False
+    if len(obs.sources) != 5 or len(set(obs.sources)) != 5:
+        return False
+    tap_src, cond_src, pair_src, param_src, op_src = obs.sources
+    if tap_src != item_source:
+        return False
+    if expected_cond_src_by_id is not None:
+        if cond_src != expected_cond_src_by_id.get(cand_id):
             return False
-        expected_ids = tuple(text(v) for v in (*sequence(item['device_ids']), *sequence(item['path_objects'])))
-        return any(
-            obs.kind == 'body_to_rail' and obs.status == 'violation' and obs.object_ids == expected_ids
-            and any(s.uri == item_source.uri and s.sha256 == item_source.sha256
-                    and item_source.field == f'{s.field}/expected_semantic_rail' for s in obs.sources)
-            for obs in check.observations
-        )
-    if check_kind == 'external_tap_enclosure':
-        if check.rule.id != CONTACT_ENCLOSURE or check.status != 'violation' or check.issue is not None:
+    elif (cond_src.uri != item_source.uri or cond_src.sha256 != item_source.sha256
+          or cond_src.field is None or not cond_src.field.startswith('/shapes/')
+          or cond_src.field == item_source.field):
+        return False
+    if pair_src.sha256 is None or pair_src.field is None or not pair_src.field.endswith('/electrical_connects'):
+        return False
+    if param_src != rule_param_src:
+        return False
+    if op_src.sha256 is None or op_src.field != '/operators/body_context~12':
+        return False
+    return True
+
+
+def _matches_rule_evidence(item: FrozenMap, check: RuleCheck, body_state: FrozenMap | None = None) -> bool:
+    try:
+        check_kind = text(item['check'])
+        item_source = ref_from_location(mapping(item['source']))
+        if check_kind == 'external_rail_claim':
+            if (check.rule.id != BODY or check.status != 'violation'
+                    or check.issue is not None or not isinstance(check.rule, RuleRecord)):
+                return False
+            dev_ids = tuple(text(v) for v in sequence(item['device_ids']))
+            path_objs = tuple(text(v) for v in sequence(item['path_objects']))
+            if len(dev_ids) != 1 or len(path_objs) != 5:
+                return False
+            expected_ids = (*dev_ids, *path_objs)
+            path_row: FrozenMap | None = None
+            if body_state is not None:
+                path_row = next(
+                    (mapping(p) for p in sequence(body_state['paths'])
+                     if text(mapping(mapping(p)['device_id'])['name']) == dev_ids[0]),
+                    None,
+                )
+                if path_row is None:
+                    return False
+            for obs in check.observations:
+                if obs.kind != 'body_to_rail' or obs.status != 'violation' or obs.object_ids != expected_ids:
+                    continue
+                claim = obs.facts.get('claim')
+                obs_nets = obs.facts.get('observed_nets')
+                rail_comp = obs.facts.get('rail_component')
+                be_len = _exact_num(obs.facts.get('body_edge_length_nm'))
+                re_len = _exact_num(obs.facts.get('rail_edge_length_nm'))
+                if (type(claim) is not str or not claim
+                        or type(obs_nets) is not tuple or len(obs_nets) != 1
+                        or type(obs_nets[0]) is not str or not obs_nets[0]
+                        or obs_nets == (claim,)
+                        or type(rail_comp) is not str or len(rail_comp) != 64
+                        or be_len is None or be_len <= 0
+                        or re_len is None or re_len <= 0
+                        or obs.facts.get('body_candidates') != (path_objs[1],)
+                        or obs.facts.get('rail_candidates') != (path_objs[4],)):
+                    continue
+                if len(obs.sources) < 7 or len(set(obs.sources)) != len(obs.sources):
+                    continue
+                assoc_src = obs.sources[0]
+                if (assoc_src.uri != item_source.uri or assoc_src.sha256 != item_source.sha256
+                        or item_source.field != f'{assoc_src.field}/expected_semantic_rail'
+                        or obs.sources[1].record_index is None or obs.sources[1].sha256 is None
+                        or obs.sources[2].record_index is None or obs.sources[2].sha256 is None
+                        or not all(s.uri == item_source.uri and s.sha256 == item_source.sha256
+                                   and s.field is not None and s.field.startswith('/shapes/')
+                                   for s in obs.sources[3:6])
+                        or not all(s.sha256 is not None and s.uri != item_source.uri for s in obs.sources[6:])):
+                    continue
+                if path_row is not None:
+                    exp_obs_nets = tuple(text(mapping(n)['name']) for n in sequence(path_row['observed_net_ids']))
+                    exp_rail_comp = text(mapping(path_row['rail_component_ref'])['sha256'])
+                    if (claim != path_row['context_claim'] or obs_nets != exp_obs_nets
+                            or rail_comp != exp_rail_comp
+                            or be_len != _exact_num(path_row['body_edge_length_nm'])
+                            or re_len != _exact_num(path_row['rail_edge_length_nm'])):
+                        continue
+                return True
             return False
-        tap_id = text(item['tap_id'])
-        candidates = {text(v) for v in sequence(item['object_ids'])[1:]}
-        return any(
-            obs.kind == 'external_enclosure' and obs.status == 'violation'
-            and len(obs.object_ids) == 2 and obs.object_ids[0] == tap_id
-            and obs.object_ids[1] in candidates and item_source in obs.sources
-            for obs in check.observations
-        )
-    if check_kind == 'external_tap_unique_match':
-        return (
-            check.rule.id == CONTACT_ENCLOSURE and check.status == 'indeterminate'
-            and check.issue is not None and check.issue.code == 'UnconfirmedConnectorMatch'
-            and check.issue.source == item_source
-        )
+
+        if check_kind == 'external_tap_enclosure':
+            if (check.rule.id != CONTACT_ENCLOSURE or check.status != 'violation'
+                    or check.issue is not None or not isinstance(check.rule, RuleRecord)):
+                return False
+            rule_threshold = integer(mapping(check.rule.declaration['parameters'])['enclosure_nm'])
+            if rule_threshold <= 0 or (check.threshold_nm is not None and check.threshold_nm != rule_threshold):
+                return False
+            tap_id = text(item['tap_id'])
+            item_objs = tuple(text(v) for v in sequence(item['object_ids']))
+            if len(item_objs) != 3 or item_objs[0] != tap_id:
+                return False
+            side_candidates = {'body': item_objs[1], 'rail': item_objs[2]}
+            rule_param_src = check.rule.location('parameters/enclosure_nm')
+            if body_state is not None:
+                tap_row = next(
+                    (mapping(r) for r in sequence(body_state['tap_audits']) if text(mapping(r)['tap_id']) == tap_id),
+                    None,
+                )
+                if tap_row is None or tap_row['threshold_nm'] != rule_threshold:
+                    return False
+                evidence = mapping(mapping(body_state['binding'])['body_evidence'])
+                ext_origin = ref_from_location(mapping(sequence(evidence['sources'])[0]))
+                shape_bbox_by_id: dict[str, object] = {}
+                shape_src_by_id: dict[str, SourceRef] = {}
+                for idx, raw_shape in enumerate(sequence(mapping(evidence['payload'])['shapes'])):
+                    s_map = mapping(raw_shape)
+                    s_id = text(s_map['id'])
+                    shape_bbox_by_id[s_id] = s_map['bbox']
+                    shape_src_by_id[s_id] = replace(ext_origin, field=f'/shapes/{idx}')
+                if shape_src_by_id.get(tap_id) != item_source:
+                    return False
+                tap_layer = text(tap_row['layer'])
+                violating_sides: list[tuple[str, tuple[Fraction, Fraction, Fraction, Fraction]]] = []
+                for s in ('body', 'rail'):
+                    side_q = _exact_quad(tap_row[f'{s}_margins_nm'])
+                    if side_q is None:
+                        return False
+                    if min(side_q) < rule_threshold:
+                        violating_sides.append((s, side_q))
+                if not violating_sides:
+                    return False
+                return all(
+                    any(
+                        _matches_tap_enclosure_obs(
+                            obs,
+                            tap_id=tap_id,
+                            req_side=req_s,
+                            side_candidates=side_candidates,
+                            rule_threshold=rule_threshold,
+                            rule_param_src=rule_param_src,
+                            item_source=item_source,
+                            expected_margins=exp_q,
+                            expected_tap_layer=tap_layer,
+                            expected_tap_bbox=shape_bbox_by_id.get(tap_id),
+                            expected_cond_bbox_by_id=shape_bbox_by_id,
+                            expected_cond_src_by_id=shape_src_by_id,
+                        )
+                        for obs in check.observations
+                    )
+                    for req_s, exp_q in violating_sides
+                )
+            return any(
+                _matches_tap_enclosure_obs(
+                    obs,
+                    tap_id=tap_id,
+                    req_side=None,
+                    side_candidates=side_candidates,
+                    rule_threshold=rule_threshold,
+                    rule_param_src=rule_param_src,
+                    item_source=item_source,
+                )
+                for obs in check.observations
+            )
+
+        if check_kind == 'external_tap_unique_match':
+            tap_id = text(item['tap_id'])
+            return (
+                check.rule.id == CONTACT_ENCLOSURE and check.status == 'indeterminate'
+                and check.policy_action == 'indeterminate_then_reject'
+                and check.issue is not None and check.issue.code == 'UnconfirmedConnectorMatch'
+                and check.issue.source == item_source
+                and tap_id in check.issue.message
+            )
+    except (KeyError, ValueError, TypeError):
+        return False
     return False
 
 
 def freeze_rule_audit(binding: AuditBinding, report: RuleReport, *,
-                      external_body_issues: tuple[FrozenMap, ...] = ()) -> RuleAudit:
+                      external_body_issues: tuple[FrozenMap, ...] = (),
+                      body_state: FrozenMap | None = None) -> RuleAudit:
     validated_external: tuple[FrozenMap, ...] = ()
     if external_body_issues:
         validated_external = validate_external_body_issues_structure(
@@ -161,7 +382,7 @@ def freeze_rule_audit(binding: AuditBinding, report: RuleReport, *,
     matched_ordinals: set[int] = set()
     for check_idx, check in enumerate(report.checks):
         for ordinal, ext_item in enumerate(validated_external):
-            if ordinal not in matched_ordinals and _matches_rule_evidence(ext_item, check):
+            if ordinal not in matched_ordinals and _matches_rule_evidence(ext_item, check, body_state):
                 matched_by_check[check_idx].append(ordinal)
                 matched_ordinals.add(ordinal)
 

@@ -103,14 +103,35 @@ def _difference_issues(view: ConstraintContext) -> Iterator[tuple[Observation, A
                AuditIssue(code, f'{name}.{label} requires {text(delta["required_capability"])}', sources))
 
 
+_STAGE4_CHAIN_CHECKS = frozenset((
+    'external_object_type',
+    'external_boundary_continuation',
+    'external_continuation_unique_match',
+    'external_association_tap_match',
+    'external_tap_unique_match',
+))
+
+
 def _device_external_causes(external_items: tuple[FrozenMap, ...], device_name: str) -> tuple[AuditIssue, ...]:
-    selected = tuple(
+    selected: set[int] = {
         int(item['ordinal']) for item in external_items
-        if isinstance(item['ordinal'], int) and device_name in sequence(item['device_ids'])
-    )
+        if (isinstance(item['ordinal'], int)
+            and device_name in sequence(item['device_ids'])
+            and text(item['check']) in _STAGE4_CHAIN_CHECKS)
+    }
     if not selected:
         return ()
-    ordered = order_external_body_issues(external_items, selected)
+    by_ordinal = {int(item['ordinal']): item for item in external_items if isinstance(item['ordinal'], int)}
+    queue = list(selected)
+    while queue:
+        cur = queue.pop()
+        for cause_ord in sequence(by_ordinal[cur]['cause_ordinals']):
+            if (isinstance(cause_ord, int) and cause_ord in by_ordinal
+                    and text(by_ordinal[cause_ord]['check']) in _STAGE4_CHAIN_CHECKS
+                    and cause_ord not in selected):
+                selected.add(cause_ord)
+                queue.append(cause_ord)
+    ordered = order_external_body_issues(external_items, tuple(sorted(selected)))
     return tuple(
         AuditIssue(text(item['code']), text(item['message']), (ref_from_location(mapping(item['source'])),))
         for item in ordered
@@ -148,7 +169,9 @@ def _terminal_observations(
         if not agrees:
             derived = AuditIssue('ExtractionRelationMismatch' if supported else 'MissingExtractionFact',
                                  '.'.join(key[1:]) + f' observed {observed}', sources)
-            causes = _device_external_causes(external_items, key[2]) if key[3] == 'B' else ()
+            causes = (_device_external_causes(external_items, key[2])
+                      if key[3] == 'B' and relation.get('support_status') != 'established'
+                      else ())
             terminal_issues = (*causes, derived)
         yield (Observation('terminal_extraction', key[1:], 'pass' if agrees else 'violation', facts, sources),
                terminal_issues)

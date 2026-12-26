@@ -322,9 +322,22 @@ def evaluate_terminals(ctx: ConstraintContext, rule: RuleRecord) -> RuleCheck:
         models = mapping(ctx.physical.payload['models'])
         body = _body(ctx)
         paths = {text(mapping(row['device_id'])['name']): row for row in _rows(body['paths'])}
+        channels_state = mapping(state['channels'])
+        channel_by_dev = {
+            text(mapping(mapping(item['fields'])['device_id'])['name']): _ref(mapping(item['fields'])['channel_ref'])
+            for item in _rows(channels_state['associations'])
+        }
+        topo_by_channel = {
+            _ref(mapping(item['fields'])['channel_ref']): mapping(item['fields'])
+            for item in _rows(channels_state['topology'])
+        }
+        annotation_state = mapping(state['annotation'])
+        targets_by_node: dict[str, list[str]] = defaultdict(list)
+        for t_sha, t_row in mapping(annotation_state['targets']).items():
+            targets_by_node[text(mapping(t_row)['node'])].append(text(t_sha))
         devices = _devices(mapping(state['current']))
         rows = _rows(state['terminals'])
-        summaries = {_ref(row['component_ref']): row for row in _rows(mapping(state['annotation'])['components'])}
+        summaries = {_ref(row['component_ref']): row for row in _rows(annotation_state['components'])}
         by_terminal = {}
         for row in rows:
             target = mapping(row['target'])
@@ -353,8 +366,15 @@ def evaluate_terminals(ctx: ConstraintContext, rule: RuleRecord) -> RuleCheck:
                 nodes, components = _refs(row['node_refs']), _refs(row['component_refs'])
                 if row['support_status'] != 'established' or not nodes or not components:
                     raise RuleGap('UnresolvedTerminal', f'{name}.{role} lacks physical support', source)
+                if row['channel_ref'] is None or _ref(row['channel_ref']) != channel_by_dev.get(name):
+                    raise RuleGap('UnboundTerminalChannel', f'{name}.{role} channel differs from device association',
+                                  source)
                 if not all(any(n in sequence(members[c]) for c in components) for n in nodes):
                     raise RuleGap('UnboundTerminalComponent', f'{name}.{role} node lacks its bound component', source)
+                expected_targets = tuple(sorted(t_sha for n in nodes for t_sha in targets_by_node.get(n, ())))
+                if _refs(row['annotation_target_refs']) != expected_targets:
+                    raise RuleGap('UnboundTerminalComponent',
+                                  f'{name}.{role} annotation targets differ from physical nodes', source)
                 witness = [_snapshot_source(ctx, '/connectivity/components/' + c) for c in components]
                 witness.extend(_net_evidence(ctx, row['evidence_refs']))
                 declared = text(mapping(terminal['net_id'])['name'])
@@ -362,11 +382,51 @@ def evaluate_terminals(ctx: ConstraintContext, rule: RuleRecord) -> RuleCheck:
                     path = paths[name]
                     if row['context_path'] != path or path['chain_status'] != 'established':
                         raise RuleGap('UnresolvedBodyTerminal', f'independent {name}.B path is missing', source)
+                    expected_b_nodes = (() if path['local_body_node_ref'] is None
+                                        else (_ref(path['local_body_node_ref']),))
+                    expected_b_comps = (() if path['local_body_component_ref'] is None
+                                        else (_ref(path['local_body_component_ref']),))
+                    path_chan = None if path['channel_ref'] is None else _ref(path['channel_ref'])
+                    expected_b_ev = tuple(sorted(
+                        {e for c in components if c in summaries for e in _refs(summaries[c]['evidence_refs'])}
+                        | set(_refs(path['evidence_refs']))
+                    ))
                     actual = _names(path['observed_net_ids'])
+                    if (nodes != expected_b_nodes or components != expected_b_comps
+                            or _ref(row['channel_ref']) != path_chan
+                            or sequence(row['local_observed_net_ids']) != ()
+                            or _refs(row['evidence_refs']) != expected_b_ev
+                            or _names(row['observed_net_ids']) != actual):
+                        raise RuleGap('UnboundBodyTerminal',
+                                      f'{name}.B physical refs or evidence differ from its audited body path', source)
                     witness.append(_source(path['association_source']))
                 else:
-                    local_nets[declared].append(_LocalTerminal(name, role, nodes, components, (source, *witness)))
+                    topo = topo_by_channel.get(_ref(row['channel_ref']))
+                    if topo is None or row['context_path'] is not None:
+                        raise RuleGap('UnboundTerminalComponent',
+                                      f'{name}.{role} lacks matching local channel topology', source)
+                    topo_nodes: tuple[str, ...]
+                    topo_comps: tuple[str, ...]
+                    if role == 'D':
+                        topo_nodes = (_ref(topo['drain_node']),)
+                        topo_comps = (_ref(topo['drain_component']),)
+                    elif role == 'S':
+                        topo_nodes = (_ref(topo['source_node']),)
+                        topo_comps = (_ref(topo['source_component']),)
+                    else:
+                        topo_nodes = tuple(sorted(_refs(topo['gate_nodes'])))
+                        topo_comps = tuple(sorted(_refs(topo['gate_components'])))
+                    expected_local_ev = tuple(sorted(
+                        {e for c in components if c in summaries for e in _refs(summaries[c]['evidence_refs'])}
+                    ))
                     actual = tuple(sorted({net for c in components for net in _names(summaries[c]['observed_net_ids'])}))
+                    if (nodes != topo_nodes or components != topo_comps
+                            or _refs(row['evidence_refs']) != expected_local_ev
+                            or _names(row['local_observed_net_ids']) != actual
+                            or _names(row['observed_net_ids']) != actual):
+                        raise RuleGap('UnboundTerminalComponent',
+                                      f'{name}.{role} physical refs or evidence differ from channel topology', source)
+                    local_nets[declared].append(_LocalTerminal(name, role, nodes, components, (source, *witness)))
                 if not actual:
                     raise RuleGap('UnobservedTerminalNet', f'{name}.{role} has no observed net', witness[0])
                 if len(actual) > 1:

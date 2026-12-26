@@ -118,3 +118,44 @@ def test_duplicate_local_body_breaking_unique_active_enclosure_early_rejects_bef
     assert failure.code == 'BodyUniqueMatchFailure'
     assert (failure.source.uri, failure.source.field) == ('body/context.json', '/associations/0/local_body')
     assert failure.source.sha256 == sha(site / 'body/context.json')
+
+
+def test_absent_m1_observation_with_external_enclosure_keeps_missing_extraction_fact_primary(tmp_path):
+    from shutil import copyfile
+    from w005_cases import FIXTURE, rebind
+
+    site = stage_sample(tmp_path, 'normal')
+    copyfile(FIXTURE / 'failures/body_enclosure/body/context.json', site / 'body/context.json')
+    without_cache(site)
+    rewrite_net_response(site, 'n_lo', [('toy_li', (28, 30, 34, 55))])
+    rebind(site)
+
+    repo = PublicationRepository()
+    _, request = capture(repo, site, 'cr2-absent-enclosure', lineage='cr2-absent-enclosure', budget=400)
+    sealed = pipeline.publish_stage2(repo, request)
+    assert isinstance(sealed, SealedContext)
+    head = repo.read(sealed.head_ref)
+    snapshot = repo.read(head.snapshot_ref)
+    ext_items = snapshot.state['checks']['external_body_issues']['items']
+    assert len(ext_items) == 1 and ext_items[0]['code'] == 'BodyTapEnclosureFailure'
+
+    close = Stage5Request.from_sealed(repo.load_attempt('cr2-absent-enclosure'), sealed, idempotency_key='close')
+    with patch.object(constraints, 'check_rules', wraps=constraints.check_rules) as checker:
+        closure = pipeline.run_stage5(repo, close)
+    assert checker.call_count == 0
+    record = repo.read(closure.run_record_ref)
+    assert record.status == 'sealed_no_publication' and record.rule_ref is None
+    planning = repo.read(record.planning_ref)
+    assert [issue.code for issue in planning.issues] == ['MissingExtractionFact']
+    failure = repo.read(record.failure_ref)
+    assert failure.stage == 'stage4' and failure.code == 'MissingExtractionFact'
+
+    with pytest.raises(ExportError) as exc:
+        pipeline.export_core_artifacts(repo, 'cr2-absent-enclosure', 'refused')
+    assert exc.value.code == 'RunNotExportable'
+
+    terminal = pipeline.finalize_pipeline(
+        repo, FinalizePipelineRequest.from_closed(repo.load_attempt('cr2-absent-enclosure'), idempotency_key='finish')
+    )
+    assert terminal.deployment_disposition == 'reject' and terminal.manifest_ref is None
+

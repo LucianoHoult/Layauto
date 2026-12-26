@@ -5,7 +5,7 @@ captured-byte authentication; no expected net name creates a physical edge.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 from layauto_v2.domain.channel_identity import RationalRect
 from layauto_v2.domain.circuit import SemanticCircuitDraft
-from layauto_v2.domain.codec import FrozenMap, Value, rational
+from layauto_v2.domain.codec import FrozenMap, Value, freeze, rational
 from layauto_v2.domain.evidence import EvidenceRecord, SourceRef
 from layauto_v2.domain.geometry import (
     UnitBinding, evidence_value, integer, mapping, sequence, source_value, text,
@@ -28,9 +28,12 @@ from layauto_v2.domain.net_annotation import (
 from layauto_v2.domain.publication import (
     SnapshotDiagnosticError, validate_external_body_issues_structure,
 )
+from layauto_v2.domain.regions import RegionRef
 from layauto_v2.domain.results import EvidenceIssue
 from layauto_v2.domain.source_location import ref_from_location
-from layauto_v2.domain.terminal_relations import ROLES, validate_terminal_graph
+from layauto_v2.domain.terminal_relations import (
+    ROLES, SupportStatus, TerminalRef, TerminalRelation, TerminalTarget, validate_terminal_graph,
+)
 from layauto_v2.state.annotation import AnnotationDraft, DRAFT_TYPES as ANNOTATION_TYPES
 from layauto_v2.state.local_connectivity import LocalConnectivityDraft
 from layauto_v2.tech.schema import SchemaError, validate_payload
@@ -1156,8 +1159,222 @@ def _check_body_doc_flags(doc: FrozenMap, body_map: FrozenMap, external_ids: set
         raise SnapshotDiagnosticError('external body shapes must never enter local geometry or connectivity')
 
 
+def _dto_fields(value: object) -> FrozenMap:
+    if not is_dataclass(value) or isinstance(value, type):
+        raise TypeError('expected a Stage 2 value record')
+    return FrozenMap({f.name: _dto_value(getattr(value, f.name)) for f in fields(value)})
+
+
+def _dto_value(value: object) -> Value:
+    if isinstance(value, FrozenMap):
+        return value
+    if isinstance(value, tuple):
+        return tuple(_dto_value(v) for v in value)
+    if is_dataclass(value):
+        return _dto_fields(value)
+    return freeze(value)
+
+
+@dataclass(frozen=True)
+class _VerifiedChannelTopology:
+    channel_ref: RegionRef
+    gate_nodes: tuple[LocalRef, ...]
+    gate_components: tuple[LocalRef, ...]
+    source_node: LocalRef
+    source_component: LocalRef
+    drain_node: LocalRef
+    drain_component: LocalRef
+
+
+def _verify_channel_topology_against_graph(
+    *,
+    terminal_records: dict[str, tuple[str, str, str, tuple[str, ...]]],
+    node_info: dict[str, tuple[str, str, str]],
+    node_by_region: dict[str, str],
+    component_of_node: dict[str, str],
+    channel_observations: FrozenMap,
+    active_by_channel_sha: dict[str, str],
+) -> dict[str, _VerifiedChannelTopology]:
+    expected_topo_by_chan: dict[str, _VerifiedChannelTopology] = {}
+    for owner_id, (chan_sha, src_reg_sha, drn_reg_sha, chan_contribs) in terminal_records.items():
+        if chan_sha in expected_topo_by_chan:
+            raise SnapshotDiagnosticError('duplicate channel region across terminal effective records')
+        if active_by_channel_sha.get(chan_sha) != owner_id:
+            raise SnapshotDiagnosticError('channel measurement active_id disagrees with effective channel owner')
+        src_node_sha = node_by_region.get(src_reg_sha)
+        drn_node_sha = node_by_region.get(drn_reg_sha)
+        if src_node_sha is None or drn_node_sha is None:
+            raise SnapshotDiagnosticError('channel source or drain region has no local node')
+        contrib_set = set(chan_contribs)
+        gate_node_shas = tuple(sorted(
+            n_sha for n_sha, (layer, _, reg_owner) in node_info.items()
+            if layer == 'POLY' and reg_owner in contrib_set
+        ))
+        if not gate_node_shas:
+            raise SnapshotDiagnosticError('channel has no POLY gate node')
+        gate_comp_shas = tuple(sorted({component_of_node[g] for g in gate_node_shas}))
+        expected_topo_by_chan[chan_sha] = _VerifiedChannelTopology(
+            RegionRef('region', chan_sha),
+            tuple(LocalRef('node', g) for g in gate_node_shas),
+            tuple(LocalRef('component', c) for c in gate_comp_shas),
+            LocalRef('node', src_node_sha),
+            LocalRef('component', component_of_node[src_node_sha]),
+            LocalRef('node', drn_node_sha),
+            LocalRef('component', component_of_node[drn_node_sha]),
+        )
+    if len(sequence(channel_observations['measurements'])) != len(expected_topo_by_chan):
+        raise SnapshotDiagnosticError('channel measurement count disagrees with terminal effective records')
+    actual_topo_rows = sequence(channel_observations['topology'])
+    if len(actual_topo_rows) != len(expected_topo_by_chan):
+        raise SnapshotDiagnosticError('channel topology count disagrees with terminal effective records')
+    seen_chans: set[str] = set()
+    for item in actual_topo_rows:
+        f = mapping(mapping(item)['fields'])
+        c_map = mapping(f['channel_ref'])
+        c_sha = text(c_map['sha256'])
+        if (c_sha in seen_chans or c_sha not in expected_topo_by_chan
+                or RegionRef('region', c_sha).to_value() != c_map):
+            raise SnapshotDiagnosticError('channel topology disagrees with effective channel geometry')
+        seen_chans.add(c_sha)
+        exp = expected_topo_by_chan[c_sha]
+        if (tuple(n.to_value() for n in exp.gate_nodes) != sequence(f['gate_nodes'])
+                or tuple(c.to_value() for c in exp.gate_components) != sequence(f['gate_components'])
+                or exp.source_node.to_value() != mapping(f['source_node'])
+                or exp.source_component.to_value() != mapping(f['source_component'])
+                or exp.drain_node.to_value() != mapping(f['drain_node'])
+                or exp.drain_component.to_value() != mapping(f['drain_component'])):
+            raise SnapshotDiagnosticError('channel topology nodes or components disagree with local graph')
+    return expected_topo_by_chan
+
+
+def _expected_terminal_relations(
+    *,
+    source_circuit: SemanticCircuitDraft,
+    binding_ref: TerminalRef,
+    channel_by_device_key: dict[tuple[str, str], FrozenMap],
+    association_count: int,
+    topology_by_channel_sha: dict[str, _VerifiedChannelTopology],
+    all_node_shas: set[str],
+    all_comp_shas: set[str],
+    targets_by_node_sha: dict[str, AnnotationRef],
+    comp_summary_by_sha: dict[str, tuple[tuple[NetId, ...], tuple[AnnotationRef, ...]]],
+    evidence_by_sha: dict[str, NetEvidence],
+    audit_body: FrozenMap,
+) -> tuple[TerminalRelation, ...]:
+    selected = next(cell for cell in source_circuit.cells if cell.id == source_circuit.selected_cell)
+    expected_dev_keys = {(selected.id.name, d.id.name) for d in selected.devices}
+    if (association_count != len(selected.devices)
+            or set(channel_by_device_key) != expected_dev_keys
+            or len({text(v['sha256']) for v in channel_by_device_key.values()}) != len(selected.devices)):
+        raise SnapshotDiagnosticError('channel associations do not form a bijection onto selected devices')
+    selected_nets = tuple(n.id for n in selected.nets)
+    paths = tuple(mapping(p) for p in sequence(audit_body['paths']))
+    rows: list[TerminalRelation] = []
+    for device in selected.devices:
+        dev_key = (device.id.cell.name, device.id.name)
+        chan_map = channel_by_device_key[dev_key]
+        chan_sha = text(chan_map['sha256'])
+        channel_ref = RegionRef('region', chan_sha)
+        if channel_ref.to_value() != chan_map or chan_sha not in topology_by_channel_sha:
+            raise SnapshotDiagnosticError('device channel reference does not close to verified channel topology')
+        topo = topology_by_channel_sha[chan_sha]
+        path_matches = tuple(p for p in paths if _device_key(mapping(p['device_id'])) == dev_key)
+        if len(path_matches) != 1:
+            raise SnapshotDiagnosticError('body paths must retain exactly one row per source device')
+        path = path_matches[0]
+        if tuple(t.role for t in device.terminals) != ROLES:
+            raise SnapshotDiagnosticError('source device terminals violate canonical D/G/S/B order')
+        for expected_term in device.terminals:
+            role = expected_term.role
+            node_refs: tuple[LocalRef, ...]
+            comp_refs: tuple[LocalRef, ...]
+            context_path: FrozenMap | None
+            observed_nets: tuple[NetId, ...]
+            support: SupportStatus
+            extra_ev: set[AnnotationRef] = set()
+            if role == 'B':
+                context_path = path
+                raw_node = path['local_body_node_ref']
+                if raw_node is None:
+                    node_refs = ()
+                else:
+                    n_map = mapping(raw_node)
+                    n_sha = text(n_map['sha256'])
+                    n_ref = LocalRef('node', n_sha)
+                    if n_sha not in all_node_shas or n_ref.to_value() != n_map:
+                        raise SnapshotDiagnosticError('body path local_body_node_ref is foreign to local nodes')
+                    node_refs = (n_ref,)
+                raw_comp = path['local_body_component_ref']
+                if raw_comp is None:
+                    comp_refs = ()
+                else:
+                    c_map = mapping(raw_comp)
+                    c_sha = text(c_map['sha256'])
+                    c_ref = LocalRef('component', c_sha)
+                    if c_sha not in all_comp_shas or c_ref.to_value() != c_map:
+                        raise SnapshotDiagnosticError('body path local_body_component_ref is foreign to local graph')
+                    comp_refs = (c_ref,)
+                obs_list: list[NetId] = []
+                for net_val in sequence(path['observed_net_ids']):
+                    matches = tuple(net for net in selected_nets if identity_value(net) == net_val)
+                    if len(matches) != 1:
+                        raise SnapshotDiagnosticError('body path observed net is absent from source cell')
+                    obs_list.append(matches[0])
+                observed_nets = tuple(sorted(set(obs_list), key=lambda item: item.id))
+                if len(observed_nets) != len(obs_list):
+                    raise SnapshotDiagnosticError('body path repeats an observed net identity')
+                support = 'established' if path['chain_status'] == 'established' else 'indeterminate'
+                for ev_val in sequence(path['evidence_refs']):
+                    ev_map = mapping(ev_val)
+                    ev_sha = text(ev_map['sha256'])
+                    ev_ref = AnnotationRef('evidence', ev_sha)
+                    if ev_sha not in evidence_by_sha or ev_ref.to_value() != ev_map:
+                        raise SnapshotDiagnosticError('body path evidence does not close to annotation evidence')
+                    extra_ev.add(ev_ref)
+            else:
+                context_path = None
+                if role == 'D':
+                    node_refs, comp_refs = (topo.drain_node,), (topo.drain_component,)
+                elif role == 'S':
+                    node_refs, comp_refs = (topo.source_node,), (topo.source_component,)
+                else:
+                    node_refs, comp_refs = topo.gate_nodes, topo.gate_components
+                support = 'established'
+                observed_nets = ()
+
+            node_refs = tuple(sorted(set(node_refs), key=lambda item: item.sha256))
+            comp_refs = tuple(sorted(set(comp_refs), key=lambda item: item.sha256))
+            target_refs = tuple(sorted((targets_by_node_sha[n.sha256] for n in node_refs), key=lambda item: item.sha256))
+            local_nets = tuple(sorted(
+                {net for c in comp_refs for net in comp_summary_by_sha[c.sha256][0]},
+                key=lambda item: item.id,
+            ))
+            if role == 'B' and local_nets != ():
+                raise SnapshotDiagnosticError('B terminal must not carry local_observed_net_ids')
+            evidence_refs = tuple(sorted(
+                {ev for c in comp_refs for ev in comp_summary_by_sha[c.sha256][1]} | extra_ev,
+                key=lambda item: item.sha256,
+            ))
+            if role != 'B':
+                observed_nets = local_nets
+            rows.append(TerminalRelation(
+                TerminalTarget(binding_ref, device.id, role),
+                expected_term,
+                channel_ref,
+                node_refs,
+                comp_refs,
+                target_refs,
+                local_nets,
+                evidence_refs,
+                context_path,
+                observed_nets,
+                support,
+            ))
+    return tuple(rows)
+
+
 def verify_candidate_body_diagnostics(candidate: ProposedInitialState) -> tuple[FrozenMap, ...]:
-    """Verify full W014 diagnostics, local terminal separation and external issue completeness before freeze."""
+    """Verify full W014 diagnostics, physical object bindings and external issue completeness before freeze."""
     if sequence(candidate.channel_observations['issues']) or candidate.annotation.issues:
         raise SnapshotDiagnosticError('candidate retains blocking channel or net annotation issues')
     audit = audit_body_from_stage2_draft(
@@ -1174,25 +1391,78 @@ def verify_candidate_body_diagnostics(candidate: ProposedInitialState) -> tuple[
     local_node_ids = {n.ref.sha256 for n in candidate.connectivity.nodes}
     _check_body_doc_flags(doc, candidate.body, external_ids, local_record_ids, local_node_ids)
 
-    selected = next(cell for cell in candidate.current.cells if cell.id == candidate.current.selected_cell)
-    path_by_dev = {_device_key(mapping(mapping(p)['device_id'])): mapping(p) for p in sequence(audit.body['paths'])}
-    if len(candidate.terminals) != len(selected.devices) * len(ROLES):
-        raise SnapshotDiagnosticError('candidate terminal relation count disagrees with source devices')
-    seen_targets: set[tuple[str, str]] = set()
-    for rel in candidate.terminals:
-        key = (rel.target.device_id.name, rel.target.role)
-        seen_targets.add(key)
-        if rel.target.role != 'B':
-            if (rel.support_status != 'established' or not rel.node_refs or not rel.component_refs
-                    or rel.context_path is not None or rel.local_observed_net_ids != rel.observed_net_ids):
-                raise SnapshotDiagnosticError('local D/G/S terminal lacks independent local localization')
+    try:
+        terminal_records: dict[str, tuple[str, str, str, tuple[str, ...]]] = {}
+        for eff_rec in candidate.connectivity.effective.records:
+            if eff_rec.operation == 'terminal':
+                if len(eff_rec.regions) != 3:
+                    raise SnapshotDiagnosticError('candidate terminal effective record lacks three regions')
+                terminal_records[eff_rec.record_id.sha256] = (
+                    eff_rec.regions[0].ref.sha256,
+                    eff_rec.regions[1].ref.sha256,
+                    eff_rec.regions[2].ref.sha256,
+                    tuple(c.sha256 for c in eff_rec.regions[0].contributors),
+                )
+        node_info: dict[str, tuple[str, str, str]] = {}
+        node_by_region: dict[str, str] = {}
+        for n in candidate.connectivity.nodes:
+            r_sha = n.region.ref.sha256
+            if r_sha in node_by_region:
+                raise SnapshotDiagnosticError('candidate local nodes duplicate an effective region')
+            node_by_region[r_sha] = n.ref.sha256
+            node_info[n.ref.sha256] = (n.layer, r_sha, n.region.owner_id.sha256)
+        component_of_node: dict[str, str] = {}
+        for comp in candidate.connectivity.components:
+            for member in comp.members:
+                if member.sha256 not in node_info or member.sha256 in component_of_node:
+                    raise SnapshotDiagnosticError('candidate local components do not partition local nodes')
+                component_of_node[member.sha256] = comp.ref.sha256
+        if set(component_of_node) != set(node_info):
+            raise SnapshotDiagnosticError('candidate local components omit local nodes')
+
+        channel_by_dev, active_by_chan = _channel_maps_from_observations(candidate.channel_observations)
+        topo_by_chan = _verify_channel_topology_against_graph(
+            terminal_records=terminal_records,
+            node_info=node_info,
+            node_by_region=node_by_region,
+            component_of_node=component_of_node,
+            channel_observations=candidate.channel_observations,
+            active_by_channel_sha=active_by_chan,
+        )
+        targets_by_node = {t.node_ref.sha256: t.ref for t in candidate.annotation.targets}
+        comp_summaries = {
+            s.component_ref.sha256: (s.observed_net_ids, s.evidence_refs)
+            for s in candidate.annotation.components
+        }
+        evidence_by_sha = {e.ref.sha256: e for e in candidate.annotation.evidence}
+        selected = next(cell for cell in candidate.current.cells if cell.id == candidate.current.selected_cell)
+        if selected.devices:
+            if not candidate.terminals:
+                raise SnapshotDiagnosticError('candidate terminal relations are empty for non-empty source cell')
+            binding_ref = candidate.terminals[0].target.binding_ref
+            expected_relations = _expected_terminal_relations(
+                source_circuit=candidate.current,
+                binding_ref=binding_ref,
+                channel_by_device_key=channel_by_dev,
+                association_count=len(sequence(candidate.channel_observations['associations'])),
+                topology_by_channel_sha=topo_by_chan,
+                all_node_shas=set(node_info),
+                all_comp_shas={c.ref.sha256 for c in candidate.connectivity.components},
+                targets_by_node_sha=targets_by_node,
+                comp_summary_by_sha=comp_summaries,
+                evidence_by_sha=evidence_by_sha,
+                audit_body=audit.body,
+            )
         else:
-            expected_path = path_by_dev.get((rel.target.device_id.cell.name, rel.target.device_id.name))
-            if (expected_path is None or rel.context_path != expected_path
-                    or rel.local_observed_net_ids != ()):
-                raise SnapshotDiagnosticError('B terminal differs from its independent external body path')
-    if seen_targets != {(d.id.name, role) for d in selected.devices for role in ROLES}:
-        raise SnapshotDiagnosticError('candidate terminal relations do not cover every ordered D/G/S/B target')
+            expected_relations = ()
+        if candidate.terminals != expected_relations:
+            raise SnapshotDiagnosticError(
+                'candidate terminal relations differ from independently verified physical objects'
+            )
+    except SnapshotDiagnosticError:
+        raise
+    except (KeyError, ValueError, TypeError) as exc:
+        raise SnapshotDiagnosticError(f'corrupt candidate terminal state: {exc}') from exc
 
     if candidate.external_body_issues != audit.external_issues:
         raise SnapshotDiagnosticError('candidate external_body_issues differs from complete capture evaluation')
@@ -1237,10 +1507,12 @@ def verify_snapshot_body_diagnostics(
     rules: EvidenceRecord,
     allowed_sources: set[tuple[Value, Value]],
 ) -> tuple[FrozenMap, ...]:
-    """Recompute expected external issues from bound raw documents and local state at readback."""
+    """Recompute expected external issues and terminal physical-object bindings at readback."""
     checks_map = mapping(state['checks'])
     actual_items = validate_external_body_issues_structure(checks_map, require_base_keys=True)
     try:
+        if mapping(state['current']) != _dto_fields(source_circuit):
+            raise SnapshotDiagnosticError('snapshot current circuit differs from authenticated source CDL')
         expected_body_sources = tuple(source_value(s) for s in body_evidence.sources)
         if sequence(state['body_sources']) != expected_body_sources:
             raise SnapshotDiagnosticError('snapshot body_sources differs from authenticated body evidence roles')
@@ -1275,20 +1547,68 @@ def verify_snapshot_body_diagnostics(
             ))
 
         regions_map = mapping(geometry['regions'])
+        effective_by_record = mapping(geometry['effective_by_record'])
+        terminal_records: dict[str, tuple[str, str, str, tuple[str, ...]]] = {}
+        for owner_key, eff_item in effective_by_record.items():
+            owner_sha = text(owner_key)
+            sha(owner_sha)
+            if owner_sha not in records_map:
+                raise SnapshotDiagnosticError('snapshot effective record references unknown drawn record')
+            eff_row = mapping(eff_item)
+            if text(eff_row['operation']) == 'terminal':
+                reg_ids = tuple(text(r) for r in sequence(eff_row['region_ids']))
+                if len(reg_ids) != 3 or any(r not in regions_map for r in reg_ids):
+                    raise SnapshotDiagnosticError('snapshot terminal effective record lacks three valid regions')
+                chan_reg = mapping(regions_map[reg_ids[0]])
+                if text(chan_reg['owner_id']) != owner_sha or text(chan_reg['role']) != 'channel':
+                    raise SnapshotDiagnosticError('snapshot channel region disagrees with terminal effective owner')
+                for sd_reg_id in reg_ids[1:]:
+                    if text(mapping(regions_map[sd_reg_id])['owner_id']) != owner_sha:
+                        raise SnapshotDiagnosticError('snapshot source/drain region disagrees with effective owner')
+                contribs = tuple(text(c) for c in sequence(chan_reg['contributors']))
+                terminal_records[owner_sha] = (reg_ids[0], reg_ids[1], reg_ids[2], contribs)
+
         connectivity = mapping(state['connectivity'])
         nodes_map = mapping(connectivity['nodes'])
         nodes_by_owner_list: dict[str, list[FrozenMap]] = {}
-        for node_sha, node_item in nodes_map.items():
+        node_info: dict[str, tuple[str, str, str]] = {}
+        node_by_region: dict[str, str] = {}
+        for node_key, node_item in nodes_map.items():
+            node_sha = text(node_key)
+            sha(node_sha)
             node_row = mapping(node_item)
-            region_row = mapping(regions_map[text(node_row['region_id'])])
+            reg_sha = text(node_row['region_id'])
+            if reg_sha not in regions_map or reg_sha in node_by_region:
+                raise SnapshotDiagnosticError('snapshot local node references missing or duplicate region')
+            region_row = mapping(regions_map[reg_sha])
             owner_sha = text(region_row['owner_id'])
-            nodes_by_owner_list.setdefault(owner_sha, []).append(LocalRef('node', text(node_sha)).to_value())
+            if owner_sha not in records_map:
+                raise SnapshotDiagnosticError('snapshot local node region references unknown drawn record')
+            node_layer = text(node_row['layer'])
+            if text(mapping(records_map[owner_sha])['layer']) != node_layer:
+                raise SnapshotDiagnosticError('snapshot local node layer disagrees with drawn record layer')
+            node_by_region[reg_sha] = node_sha
+            node_info[node_sha] = (node_layer, reg_sha, owner_sha)
+            nodes_by_owner_list.setdefault(owner_sha, []).append(LocalRef('node', node_sha).to_value())
 
+        components_map = mapping(connectivity['components'])
         components_by_node_list: dict[str, list[FrozenMap]] = {}
-        for comp_sha, members in mapping(connectivity['components']).items():
-            comp_val = LocalRef('component', text(comp_sha)).to_value()
-            for member_sha in sequence(members):
-                components_by_node_list.setdefault(text(member_sha), []).append(comp_val)
+        component_of_node: dict[str, str] = {}
+        for comp_key, members in components_map.items():
+            comp_sha = text(comp_key)
+            sha(comp_sha)
+            comp_val = LocalRef('component', comp_sha).to_value()
+            member_seq = sequence(members)
+            if not member_seq:
+                raise SnapshotDiagnosticError('snapshot local component has no member nodes')
+            for member_raw in member_seq:
+                m_sha = text(member_raw)
+                if m_sha not in node_info or m_sha in component_of_node:
+                    raise SnapshotDiagnosticError('snapshot local components do not partition local nodes')
+                component_of_node[m_sha] = comp_sha
+                components_by_node_list.setdefault(m_sha, []).append(comp_val)
+        if set(component_of_node) != set(node_info):
+            raise SnapshotDiagnosticError('snapshot local components omit local nodes')
 
         channels_map = mapping(state['channels'])
         annotation_map = mapping(state['annotation'])
@@ -1296,8 +1616,19 @@ def verify_snapshot_body_diagnostics(
             raise SnapshotDiagnosticError('sealed snapshot retains blocking channel or annotation issues')
 
         channel_by_device_key, active_by_channel_sha = _channel_maps_from_observations(channels_map)
+        topo_by_chan = _verify_channel_topology_against_graph(
+            terminal_records=terminal_records,
+            node_info=node_info,
+            node_by_region=node_by_region,
+            component_of_node=component_of_node,
+            channel_observations=channels_map,
+            active_by_channel_sha=active_by_channel_sha,
+        )
+
         evidence_items: list[NetEvidence] = []
-        for ev_sha, ev_item in mapping(annotation_map['evidence']).items():
+        evidence_by_sha: dict[str, NetEvidence] = {}
+        for ev_key, ev_item in mapping(annotation_map['evidence']).items():
+            ev_sha = text(ev_key)
             ev_row = mapping(ev_item)
             rebuilt_ev = NetEvidence(
                 _reconstruct_net_id(mapping(ev_row['net_id'])),
@@ -1306,26 +1637,85 @@ def verify_snapshot_body_diagnostics(
                 mapping(ev_row['identity_provenance']),
                 text(ev_row['schema_version']),
             )
-            if rebuilt_ev.ref.sha256 != text(ev_sha):
+            if rebuilt_ev.ref.sha256 != ev_sha:
                 raise SnapshotDiagnosticError('snapshot net evidence digest disagrees with reconstructed record')
             evidence_items.append(rebuilt_ev)
+            evidence_by_sha[ev_sha] = rebuilt_ev
+
+        ann_binding_id = text(annotation_map['binding_id'])
+        ann_ref_val = AnnotationRef('binding', ann_binding_id).to_value()
+        targets_by_node: dict[str, AnnotationRef] = {}
+        targets_by_comp: dict[str, list[str]] = {text(c_key): [] for c_key in components_map}
+        for t_key, t_item in mapping(annotation_map['targets']).items():
+            t_sha = text(t_key)
+            sha(t_sha)
+            t_row = mapping(t_item)
+            n_sha = text(t_row['node'])
+            c_sha = text(t_row['component'])
+            if n_sha not in node_info or n_sha in targets_by_node or component_of_node.get(n_sha) != c_sha:
+                raise SnapshotDiagnosticError('snapshot annotation target node or component disagrees with local graph')
+            t_id = mapping(t_row['id'])
+            n_layer, _, n_owner = node_info[n_sha]
+            if (text(mapping(t_id['binding_ref'])['sha256']) != ann_binding_id
+                    or text(t_id['layer']) != n_layer
+                    or text(mapping(t_id['record_id'])['sha256']) != n_owner):
+                raise SnapshotDiagnosticError('snapshot annotation target identity disagrees with drawn owner')
+            targets_by_node[n_sha] = AnnotationRef('target', t_sha)
+            targets_by_comp[c_sha].append(t_sha)
+        if set(targets_by_node) != set(node_info):
+            raise SnapshotDiagnosticError('snapshot annotation targets do not cover every local node')
+
+        ev_by_target: dict[str, set[str]] = {t.sha256: set() for t in targets_by_node.values()}
+        nets_by_target: dict[str, set[NetId]] = {t.sha256: set() for t in targets_by_node.values()}
+        for f_key, f_item in mapping(annotation_map['fragments']).items():
+            sha(text(f_key))
+            f_row = mapping(f_item)
+            f_t_sha = text(mapping(f_row['target_ref'])['sha256'])
+            if f_t_sha not in ev_by_target:
+                raise SnapshotDiagnosticError('snapshot annotation fragment references unknown target')
+            f_ev_shas = tuple(text(mapping(r)['sha256']) for r in sequence(f_row['evidence_refs']))
+            if any(e_s not in evidence_by_sha for e_s in f_ev_shas):
+                raise SnapshotDiagnosticError('snapshot annotation fragment references unknown net evidence')
+            f_nets = tuple(_reconstruct_net_id(mapping(n)) for n in sequence(f_row['net_ids']))
+            exp_f_nets = tuple(sorted({evidence_by_sha[e_s].net_id for e_s in f_ev_shas}, key=lambda item: item.id))
+            if f_nets != exp_f_nets:
+                raise SnapshotDiagnosticError('snapshot annotation fragment net_ids disagree with fragment evidence')
+            if f_ev_shas:
+                ev_by_target[f_t_sha].update(f_ev_shas)
+                nets_by_target[f_t_sha].update(f_nets)
 
         comp_summaries: list[_ComponentNetOperand] = []
-        for comp_item in sequence(annotation_map['components']):
+        comp_summary_by_sha: dict[str, tuple[tuple[NetId, ...], tuple[AnnotationRef, ...]]] = {}
+        comp_rows = sequence(annotation_map['components'])
+        if len(comp_rows) != len(components_map):
+            raise SnapshotDiagnosticError('snapshot annotation component count disagrees with local components')
+        for comp_item in comp_rows:
             comp_row = mapping(comp_item)
             comp_ref_map = mapping(comp_row['component_ref'])
-            comp_ref_val = LocalRef('component', text(comp_ref_map['sha256'])).to_value()
+            c_sha = text(comp_ref_map['sha256'])
+            if c_sha in comp_summary_by_sha or c_sha not in components_map:
+                raise SnapshotDiagnosticError('snapshot annotation component summary references unknown component')
+            comp_ref_val = LocalRef('component', c_sha).to_value()
+            actual_members = tuple(text(mapping(m)['sha256']) for m in sequence(comp_row['members']))
+            expected_members = tuple(text(m) for m in sequence(components_map[c_sha]))
+            actual_targets = tuple(text(mapping(t)['sha256']) for t in sequence(comp_row['target_refs']))
+            expected_targets = tuple(sorted(targets_by_comp[c_sha]))
             obs_nets = tuple(_reconstruct_net_id(mapping(n)) for n in sequence(comp_row['observed_net_ids']))
-            ev_refs = tuple(
-                AnnotationRef('evidence', text(mapping(r)['sha256'])).to_value()
-                for r in sequence(comp_row['evidence_refs'])
-            )
+            exp_nets = tuple(sorted({n for t_s in expected_targets for n in nets_by_target[t_s]}, key=lambda item: item.id))
+            ev_shas = tuple(text(mapping(r)['sha256']) for r in sequence(comp_row['evidence_refs']))
+            exp_ev_shas = tuple(sorted({e_s for t_s in expected_targets for e_s in ev_by_target[t_s]}))
+            if (actual_members != expected_members or actual_targets != expected_targets
+                    or obs_nets != exp_nets or ev_shas != exp_ev_shas):
+                raise SnapshotDiagnosticError(
+                    'snapshot annotation component summary disagrees with physical component or fragments'
+                )
+            ev_ref_objs = tuple(AnnotationRef('evidence', e_s) for e_s in ev_shas)
+            ev_refs = tuple(r.to_value() for r in ev_ref_objs)
             comp_summaries.append(_ComponentNetOperand(comp_ref_val, obs_nets, ev_refs))
+            comp_summary_by_sha[c_sha] = (obs_nets, ev_ref_objs)
 
         body_map = mapping(state['body'])
         body_binding = mapping(body_map['binding'])
-        ann_binding_id = text(annotation_map['binding_id'])
-        ann_ref_val = AnnotationRef('binding', ann_binding_id).to_value()
         if mapping(body_binding['annotation_binding_ref']) != ann_ref_val:
             raise SnapshotDiagnosticError('snapshot body annotation_binding_ref disagrees with annotation binding_id')
 
@@ -1368,40 +1758,40 @@ def verify_snapshot_body_diagnostics(
     local_node_ids = {text(k) for k in nodes_map}
     _check_body_doc_flags(doc, body_map, external_ids, local_record_ids, local_node_ids)
 
-    selected = next(cell for cell in source_circuit.cells if cell.id == source_circuit.selected_cell)
-    path_by_dev_name = {text(mapping(mapping(p)['device_id'])['name']): mapping(p)
-                        for p in sequence(audit.body['paths'])}
-    terminals = tuple(mapping(t) for t in sequence(state['terminals']))
-    if len(terminals) != len(selected.devices) * len(ROLES):
-        raise SnapshotDiagnosticError('snapshot terminal count disagrees with source devices')
-    seen_targets: set[tuple[str, str]] = set()
-    for term_row in terminals:
-        target_map = mapping(term_row['target'])
-        dev_map = mapping(target_map['device_id'])
-        dev_name = text(dev_map['name'])
-        role = text(target_map['role'])
-        seen_targets.add((dev_name, role))
-        if role != 'B':
-            if (term_row['support_status'] != 'established'
-                    or not sequence(term_row['node_refs'])
-                    or not sequence(term_row['component_refs'])
-                    or term_row['context_path'] is not None
-                    or term_row['local_observed_net_ids'] != term_row['observed_net_ids']):
-                raise SnapshotDiagnosticError('snapshot local D/G/S terminal lacks independent local support')
+    try:
+        selected = next(cell for cell in source_circuit.cells if cell.id == source_circuit.selected_cell)
+        terminals = tuple(mapping(t) for t in sequence(state['terminals']))
+        if selected.devices:
+            if not terminals:
+                raise SnapshotDiagnosticError('snapshot terminals are empty for non-empty source cell')
+            raw_binding = mapping(mapping(terminals[0]['target'])['binding_ref'])
+            if text(raw_binding['kind']) != 'binding':
+                raise SnapshotDiagnosticError('snapshot terminal target lacks binding reference kind')
+            term_binding_ref = TerminalRef('binding', text(raw_binding['sha256']))
+            expected_relations = _expected_terminal_relations(
+                source_circuit=source_circuit,
+                binding_ref=term_binding_ref,
+                channel_by_device_key=channel_by_device_key,
+                association_count=len(sequence(channels_map['associations'])),
+                topology_by_channel_sha=topo_by_chan,
+                all_node_shas=set(node_info),
+                all_comp_shas=set(comp_summary_by_sha),
+                targets_by_node_sha=targets_by_node,
+                comp_summary_by_sha=comp_summary_by_sha,
+                evidence_by_sha=evidence_by_sha,
+                audit_body=audit.body,
+            )
+            expected_terminal_rows = tuple(_dto_fields(rel) for rel in expected_relations)
         else:
-            expected_path = path_by_dev_name.get(dev_name)
-            if (expected_path is None or term_row['context_path'] != expected_path
-                    or sequence(term_row['local_observed_net_ids']) != ()):
-                raise SnapshotDiagnosticError('snapshot B terminal differs from its audited external body path')
-            obs_names = tuple(text(mapping(n)['name']) for n in sequence(term_row['observed_net_ids']))
-            path_obs_names = tuple(text(mapping(n)['name']) for n in sequence(expected_path['observed_net_ids']))
-            expected_support = ('established'
-                                if expected_path['chain_status'] == 'established' and term_row['channel_ref'] is not None
-                                else 'indeterminate')
-            if obs_names != path_obs_names or term_row['support_status'] != expected_support:
-                raise SnapshotDiagnosticError('snapshot B terminal observation or support disagrees with path')
-    if seen_targets != {(d.id.name, r) for d in selected.devices for r in ROLES}:
-        raise SnapshotDiagnosticError('snapshot terminals do not cover every ordered D/G/S/B target')
+            expected_terminal_rows = ()
+        if terminals != expected_terminal_rows:
+            raise SnapshotDiagnosticError(
+                'snapshot terminal relations differ from independently verified physical objects'
+            )
+    except SnapshotDiagnosticError:
+        raise
+    except (KeyError, ValueError, TypeError) as exc:
+        raise SnapshotDiagnosticError(f'corrupt snapshot terminal relations: {exc}') from exc
 
     if not audit.external_issues:
         if 'external_body_issues' in checks_map:

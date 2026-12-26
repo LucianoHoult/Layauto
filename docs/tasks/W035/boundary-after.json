@@ -1,7 +1,7 @@
 [
   {
     "exit_code": 0,
-    "commit": "f7299efb2e5d15acfda75f4bb398078371deec88",
+    "commit": "9e2f7da123ffccc69140629b2ece945ae602133e",
     "python": "3.12.16",
     "yaml": "6.0.4",
     "case": "mixed",
@@ -12,7 +12,7 @@
   },
   {
     "exit_code": 0,
-    "commit": "f7299efb2e5d15acfda75f4bb398078371deec88",
+    "commit": "9e2f7da123ffccc69140629b2ece945ae602133e",
     "python": "3.12.16",
     "yaml": "6.0.4",
     "case": "control",
@@ -33,7 +33,7 @@
   },
   {
     "exit_code": 0,
-    "commit": "f7299efb2e5d15acfda75f4bb398078371deec88",
+    "commit": "9e2f7da123ffccc69140629b2ece945ae602133e",
     "python": "3.12.16",
     "yaml": "6.0.4",
     "case": "wrong-rail",

@@ -442,3 +442,185 @@ def test_freeze_rule_audit_false_success_guard_retains_verbatim_rows_and_appends
         'BodyTargetRailMismatch',
         'InconsistentExternalBodyAudit',
     ]
+
+
+def test_cr2_stage4_causal_attribution_excludes_non_chain_external_issues():
+    from layauto_v2.planning.no_change import _device_external_causes
+
+    enc_issue = _sample_item(
+        0,
+        check='external_tap_enclosure',
+        code='BodyTapEnclosureFailure',
+        field='/shapes/4',
+        object_ids=('TN.ext', 'BN.ext', 'MN.ext'),
+        device_ids=('MN0',),
+        association_indices=(0,),
+        tap_id='TN.ext',
+    )
+    claim_issue = _sample_item(
+        1,
+        check='external_rail_claim',
+        code='BodyTargetRailMismatch',
+        field='/associations/0/expected_semantic_rail',
+        object_ids=('b' * 64, 'BN.ext', 'TN.ext', 'MN.ext', 'c' * 64),
+        device_ids=('MN0',),
+        association_indices=(0,),
+        tap_id=None,
+        path_objects=('b' * 64, 'BN.ext', 'TN.ext', 'MN.ext', 'c' * 64),
+    )
+    assert _device_external_causes((enc_issue, claim_issue), 'MN0') == ()
+
+    disc_issue = _sample_item(
+        1,
+        check='external_boundary_continuation',
+        code='BodyContinuationMismatch',
+        field='/associations/0',
+        object_ids=('b' * 64, 'BN.ext'),
+        device_ids=('MN0',),
+        association_indices=(0,),
+        tap_id=None,
+        path_objects=('b' * 64, 'BN.ext', 'TN.ext', 'MN.ext', 'c' * 64),
+    )
+    causes = _device_external_causes((enc_issue, disc_issue), 'MN0')
+    assert [c.code for c in causes] == ['BodyContinuationMismatch']
+    assert causes[0].sources[0].field == '/associations/0'
+
+
+def test_cr3_freeze_rule_audit_verifies_t05_and_t04_measurements_sides_and_sources():
+    from layauto_v2.constraints.drc_context import CheckedVersion
+    from layauto_v2.constraints.result import Observation
+
+    rules_doc = read_inputs(FIXTURE / 'site_config.yaml').value['tech']['rules']
+    catalog = RuleCatalog.from_owner(rules_doc, SourceRef('tech/rules.yaml', 'd' * 64))
+    binding = AuditBinding(
+        ContentRef('sealed_context', 'run-cr3', '1' * 64),
+        ContentRef('target_intent', 'run-cr3', '2' * 64),
+        ContentRef('state_head', 'run-cr3', '3' * 64),
+        ContentRef('snapshot', 'run-cr3', '4' * 64),
+    )
+    version = CheckedVersion(
+        binding.context_ref,
+        ContentRef('checkpoint', 'run-cr3', '5' * 64),
+        ContentRef('tool_run', 'run-cr3', '6' * 64),
+        binding.head_ref,
+        binding.snapshot_ref,
+        ContentRef('checkpoint', 'run-cr3', '5' * 64),
+        0,
+    )
+
+    # 1. T05 external_tap_enclosure verification:
+    t05_rule = next(r for r in catalog.rules if r.id == 'T05.contact_enclosure')
+    tap_issue = _sample_item(
+        0,
+        check='external_tap_enclosure',
+        code='BodyTapEnclosureFailure',
+        field='/shapes/4',
+        object_ids=('TN.ext', 'BN.ext', 'MN.ext'),
+        device_ids=('MN0',),
+        association_indices=(0,),
+        tap_id='TN.ext',
+    )
+    tap_src = SourceRef('body/context.json', 'a' * 64, field='/shapes/4')
+    cond_src = SourceRef('body/context.json', 'a' * 64, field='/shapes/2')
+    pair_src = SourceRef('tech/drawn_layers.yaml', 'b' * 64, field='/layers/8/electrical_connects')
+    param_src = t05_rule.location('parameters/enclosure_nm')
+    op_src = SourceRef('tech/physical_profile.yaml', 'c' * 64, field='/operators/body_context~12')
+    valid_t05_sources = (tap_src, cond_src, pair_src, param_src, op_src)
+    valid_t05_facts = FrozenMap({
+        'connector_layer': 'BTAP_N',
+        'side_layer': 'M1',
+        'side': 'rail',
+        'candidate_ids': ('MN.ext',),
+        'margins_nm': (Fraction(1), Fraction(0), Fraction(2), Fraction(1)),
+        'threshold_nm': 1,
+        'connector_bbox_nm': (Fraction(-19), Fraction(48), Fraction(-17), Fraction(57)),
+        'conductor_bbox_nm': (Fraction(-20), Fraction(48), Fraction(-15), Fraction(58)),
+    })
+
+    def _run_t05(obs: Observation):
+        checks = tuple(
+            RuleCheck(rule, 'violation', observations=(obs,)) if rule.id == 'T05.contact_enclosure'
+            else RuleCheck(rule, 'pass')
+            for rule in catalog.rules
+        )
+        return freeze_rule_audit(binding, RuleReport(version, catalog, checks), external_body_issues=(tap_issue,))
+
+    valid_t05_obs = Observation('external_enclosure', ('TN.ext', 'MN.ext'), 'violation', valid_t05_facts, valid_t05_sources)
+    assert [i.code for i in _run_t05(valid_t05_obs).issues] == ['BodyTapEnclosureFailure', 'RuleViolation']
+
+    # CR3 exact counterexample: cleared margins_nm and threshold_nm, plus side/geometry/source tamper cases:
+    tampered_t05_obs_cases = [
+        replace(valid_t05_obs, facts=FrozenMap({**dict(valid_t05_facts), 'margins_nm': None, 'threshold_nm': None})),
+        replace(valid_t05_obs, facts=FrozenMap({**dict(valid_t05_facts), 'margins_nm': ()})),
+        replace(valid_t05_obs, facts=FrozenMap({**dict(valid_t05_facts), 'threshold_nm': None})),
+        replace(valid_t05_obs, facts=FrozenMap({**dict(valid_t05_facts), 'threshold_nm': 2})),
+        replace(valid_t05_obs, facts=FrozenMap({
+            **dict(valid_t05_facts),
+            'margins_nm': (Fraction(1), Fraction(1), Fraction(2), Fraction(1)),
+            'connector_bbox_nm': (Fraction(-19), Fraction(49), Fraction(-17), Fraction(57)),
+        })),
+        replace(valid_t05_obs, facts=FrozenMap({
+            **dict(valid_t05_facts),
+            'margins_nm': (Fraction(0), Fraction(0), Fraction(2), Fraction(1)),
+        })),
+        replace(valid_t05_obs, facts=FrozenMap({**dict(valid_t05_facts), 'side': 'body', 'side_layer': 'BODY_N'})),
+        replace(valid_t05_obs, sources=valid_t05_sources[:1]),
+        replace(valid_t05_obs, sources=(tap_src, cond_src, pair_src, tap_src, op_src)),
+    ]
+    for bad_obs in tampered_t05_obs_cases:
+        codes = [i.code for i in _run_t05(bad_obs).issues]
+        assert codes == ['RuleViolation', 'BodyTapEnclosureFailure', 'InconsistentExternalBodyAudit']
+
+    # 2. T04 external_rail_claim verification:
+    path_objs = ('e' * 64, 'BN.ext', 'TN.ext', 'MN.ext', 'f' * 64)
+    rail_issue = _sample_item(
+        0,
+        check='external_rail_claim',
+        code='BodyTargetRailMismatch',
+        field='/associations/0/expected_semantic_rail',
+        object_ids=path_objs,
+        device_ids=('MN0',),
+        association_indices=(0,),
+        tap_id='TN.ext',
+        path_objects=path_objs,
+    )
+    valid_t04_sources = (
+        SourceRef('body/context.json', 'a' * 64, field='/associations/0'),
+        SourceRef('source.gds', '7' * 64, byte_offset=100, record_index=1),
+        SourceRef('source.gds', '7' * 64, byte_offset=200, record_index=2),
+        SourceRef('body/context.json', 'a' * 64, field='/shapes/0'),
+        SourceRef('body/context.json', 'a' * 64, field='/shapes/4'),
+        SourceRef('body/context.json', 'a' * 64, field='/shapes/2'),
+        SourceRef('query/raw/net.txt', '8' * 64, line=3, column=1),
+    )
+    valid_t04_facts = FrozenMap({
+        'claim': 'VDD',
+        'observed_nets': ('VSS',),
+        'rail_component': '9' * 64,
+        'body_edge_length_nm': Fraction(20),
+        'rail_edge_length_nm': Fraction(10),
+        'body_candidates': ('BN.ext',),
+        'rail_candidates': (path_objs[4],),
+    })
+
+    def _run_t04(obs: Observation):
+        checks = tuple(
+            RuleCheck(rule, 'violation', observations=(obs,)) if rule.id == 'T04.body'
+            else RuleCheck(rule, 'pass')
+            for rule in catalog.rules
+        )
+        return freeze_rule_audit(binding, RuleReport(version, catalog, checks), external_body_issues=(rail_issue,))
+
+    valid_t04_obs = Observation('body_to_rail', ('MN0', *path_objs), 'violation', valid_t04_facts, valid_t04_sources)
+    assert [i.code for i in _run_t04(valid_t04_obs).issues] == ['BodyTargetRailMismatch', 'RuleViolation']
+
+    for bad_t04 in (
+        replace(valid_t04_obs, facts=FrozenMap({**dict(valid_t04_facts), 'claim': None, 'observed_nets': ()})),
+        replace(valid_t04_obs, facts=FrozenMap({**dict(valid_t04_facts), 'claim': 'VSS'})),
+        replace(valid_t04_obs, facts=FrozenMap({**dict(valid_t04_facts), 'body_edge_length_nm': None})),
+        replace(valid_t04_obs, sources=valid_t04_sources[:6]),
+    ):
+        assert [i.code for i in _run_t04(bad_t04).issues] == [
+            'RuleViolation', 'BodyTargetRailMismatch', 'InconsistentExternalBodyAudit',
+        ]
+

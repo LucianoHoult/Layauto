@@ -337,3 +337,139 @@ def test_normal_control_keeps_clean_snapshot_and_wrong_type_reuses_replays_and_b
             bad_fail = repo.read(bad_rec.failure_ref)
             assert bad_rec.status == 'sealed_no_publication'
             assert bad_fail.category == 'internal' and bad_fail.code == 'InternalStageFailure'
+
+    # 5. CR1 internal snapshot fault injection: swapping MN0.B (or MN0.D) physical node_refs/component_refs
+    # with MP0's real physical references and recomputing snapshot/event/head/context digests must NEVER close as no_change.
+    from layauto_v2.constraints.drc_context import ConstraintContext
+
+    _, cr1_s2 = capture(
+        repo, normal_site, 'normal-cr1-tamper', lineage='normal-lineage', head=normal_ctx.head_ref.id, budget=400
+    )
+    cr1_ctx = pipeline.publish_stage2(repo, cr1_s2)
+    assert isinstance(cr1_ctx, SealedContext)
+    cr1_attempt = repo.load_attempt('normal-cr1-tamper')
+    assert cr1_attempt.context_ref is not None
+    real_normal_view = pipeline.open_constraint_context(repo, 'normal-cr1-tamper', cr1_attempt.context_ref)
+
+    orig_terms = list(normal_snap.state['terminals'])
+    term_index = {
+        (row['target']['device_id']['name'], row['target']['role']): idx
+        for idx, row in enumerate(orig_terms)
+    }
+    mn0_b_idx = term_index['MN0', 'B']
+    mp0_b = orig_terms[term_index['MP0', 'B']]
+    mn0_d_idx = term_index['MN0', 'D']
+    mp0_d = orig_terms[term_index['MP0', 'D']]
+    assert orig_terms[mn0_b_idx]['node_refs'] != mp0_b['node_refs']
+    assert orig_terms[mn0_b_idx]['component_refs'] != mp0_b['component_refs']
+
+    def _with_replaced_terminal(idx: int, updated_row: FrozenMap) -> FrozenMap:
+        rows = list(orig_terms)
+        rows[idx] = updated_row
+        return FrozenMap({**dict(normal_snap.state), 'terminals': tuple(rows)})
+
+    cr1_variants = [
+        # (a) CR1 exact counterexample: MN0.B node_refs & component_refs replaced with MP0.B's real references.
+        (
+            _with_replaced_terminal(
+                mn0_b_idx,
+                FrozenMap({
+                    **dict(orig_terms[mn0_b_idx]),
+                    'node_refs': mp0_b['node_refs'],
+                    'component_refs': mp0_b['component_refs'],
+                }),
+            ),
+            'UnboundTerminalComponent',
+        ),
+        # (b) Extended body swap: also replacing annotation_target_refs with MP0.B's target ref -> caught by both readback & UnboundBodyTerminal.
+        (
+            _with_replaced_terminal(
+                mn0_b_idx,
+                FrozenMap({
+                    **dict(orig_terms[mn0_b_idx]),
+                    'node_refs': mp0_b['node_refs'],
+                    'component_refs': mp0_b['component_refs'],
+                    'annotation_target_refs': mp0_b['annotation_target_refs'],
+                }),
+            ),
+            'UnboundBodyTerminal',
+        ),
+        # (c) Local terminal physical swap: MN0.D physical refs replaced with MP0.D's real references (both observe net Y!).
+        (
+            _with_replaced_terminal(
+                mn0_d_idx,
+                FrozenMap({
+                    **dict(orig_terms[mn0_d_idx]),
+                    'node_refs': mp0_d['node_refs'],
+                    'component_refs': mp0_d['component_refs'],
+                    'annotation_target_refs': mp0_d['annotation_target_refs'],
+                    'evidence_refs': mp0_d['evidence_refs'],
+                }),
+            ),
+            'UnboundTerminalComponent',
+        ),
+    ]
+
+    for swapped_state, expected_t08_code in cr1_variants:
+        c_snap, c_snap_ref, c_ev, c_ev_ref, c_head, c_head_ref = _replace_snapshot_in_repo(
+            repo, normal_ctx.head_ref, swapped_state
+        )
+        c_sealed = replace(cr1_ctx, head_ref=c_head_ref)
+        c_sealed_ref = content_ref(c_sealed)
+        c_attempt = replace(cr1_attempt, context_ref=c_sealed_ref)
+        c_attempt_ref = content_ref(c_attempt)
+        c_extra = (
+            (c_snap_ref, encode_record(c_snap)),
+            (c_ev_ref, encode_record(c_ev)),
+            (c_head_ref, encode_record(c_head)),
+            (c_sealed_ref, encode_record(c_sealed)),
+            (c_attempt_ref, encode_record(c_attempt)),
+        )
+        c_attempts = dict(repo._root.attempts)
+        c_attempts['normal-cr1-tamper'] = c_attempt_ref
+        c_heads = dict(repo._root.heads)
+        c_heads['normal-lineage'] = c_head_ref
+
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                repo,
+                '_root',
+                replace(
+                    repo._root,
+                    attempts=tuple(c_attempts.items()),
+                    heads=tuple(c_heads.items()),
+                    contents=repo._root.contents + c_extra,
+                ),
+            )
+            with pytest.raises(SnapshotDiagnosticError):
+                pipeline.open_constraint_context(repo, 'normal-cr1-tamper', c_sealed_ref)
+
+            cr1_close = Stage5Request(
+                'normal-cr1-tamper', 'normal-lineage', c_attempt.revision, c_sealed_ref, c_head_ref, 'cr1-close'
+            )
+            cr1_closure = pipeline.run_stage5(repo, cr1_close)
+            cr1_rec = repo.read(cr1_closure.run_record_ref)
+            cr1_fail = repo.read(cr1_rec.failure_ref)
+            assert cr1_rec.status == 'sealed_no_publication'
+            assert cr1_fail.category == 'internal' and cr1_fail.code == 'InternalStageFailure'
+            with pytest.raises(ExportError) as cr1_exp:
+                pipeline.export_core_artifacts(repo, 'normal-cr1-tamper', 'cr1-no-export')
+            assert cr1_exp.value.code == 'RunNotExportable'
+
+        # Defense-in-depth: even if open_constraint_context were bypassed, T08.terminal_graph itself rejects.
+        direct_view = ConstraintContext._published(
+            replace(real_normal_view.version, head_ref=c_head_ref, snapshot_ref=c_snap_ref),
+            c_snap,
+            real_normal_view.catalog,
+            real_normal_view.physical,
+            real_normal_view.inputs,
+            real_normal_view.source_circuit,
+            real_normal_view.target,
+            real_normal_view.eco_commits,
+        )
+        direct_report = constraints.check_rules(direct_view)
+        assert not direct_report.all_required_passed
+        t08 = direct_report.for_rule('T08.terminal_graph')
+        assert t08.status == 'indeterminate' and t08.policy_action == 'indeterminate_then_reject'
+        assert t08.issue is not None and t08.issue.code == expected_t08_code
+

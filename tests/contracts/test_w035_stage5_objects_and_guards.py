@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import replace
-from shutil import copyfile, rmtree
+from shutil import copyfile, copytree, rmtree
 from unittest.mock import patch
 
 import pytest
@@ -14,7 +14,12 @@ from docs.tasks.W035.check_body import BODY, CONTACT_ENCLOSURE, TERMINAL_GRAPH, 
 from layauto_v2 import constraints, pipeline
 from layauto_v2.constraints.result import RuleCheck, RuleIssue, RuleReport
 from layauto_v2.domain.artifacts import ExportError
-from layauto_v2.domain.publication import FinalizePipelineRequest, SealedContext, Stage5Request
+from layauto_v2.domain.publication import (
+    FinalizePipelineRequest,
+    PublicationUnavailable,
+    SealedContext,
+    Stage5Request,
+)
 from layauto_v2.repository import PublicationRepository, RepositoryConflict
 from w005_cases import FIXTURE, rebind, sha
 from w023_cases import capture
@@ -48,21 +53,17 @@ def _assert_v2_01_real_failed_snapshot_objects_and_negative_controls(checks, req
 
 def test_v2_01_stage5_wrong_rail_reuse_false_success_guard_and_enclosure_objects(tmp_path, monkeypatch):
     repo = PublicationRepository()
+    base_normal = stage_sample(tmp_path / 'base-normal', 'normal')
 
     # 1. Real body_wrong_rail failed snapshot: V2-01 object-path verification, reuse, replay, export guard, and false-success guard.
-    wr_site = stage_sample(tmp_path / 'wr-init', 'normal')
+    wr_site = copytree(base_normal, tmp_path / 'wr-init')
     copyfile(FIXTURE / 'failures/body_wrong_rail/body/context.json', wr_site / 'body/context.json')
     rebind(wr_site)
     wr_body_sha = sha(wr_site / 'body/context.json')
 
     # Keep an identical independent directory for byte-level V2-01 verification while deleting the captured input dir.
-    wr_verify_site = stage_sample(tmp_path / 'wr-verify', 'normal')
-    copyfile(wr_site / 'body/context.json', wr_verify_site / 'body/context.json')
-    rebind(wr_verify_site)
-
-    wr_reuse_site = stage_sample(tmp_path / 'wr-reuse', 'normal')
-    copyfile(wr_site / 'body/context.json', wr_reuse_site / 'body/context.json')
-    rebind(wr_reuse_site)
+    wr_verify_site = copytree(wr_site, tmp_path / 'wr-verify')
+    wr_reuse_site = copytree(wr_site, tmp_path / 'wr-reuse')
 
     _, wr_s2 = capture(repo, wr_site, 'wr-init', lineage='wr-lineage', budget=400)
     rmtree(wr_site)
@@ -128,6 +129,97 @@ def test_v2_01_stage5_wrong_rail_reuse_false_success_guard_and_enclosure_objects
     assert pipeline.finalize_pipeline(repo, wr_reuse_fin) == wr_reuse_term
     assert repo.snapshot() == settled
 
+    # CR4 (a): Conflicting same-key different-content idempotency requests on body_wrong_rail across Stage 2, 5, and 6.
+    with pytest.raises(RepositoryConflict) as wr_idem_s2:
+        pipeline.publish_stage2(repo, replace(wr_reuse_s2, fragment_budget=401))
+    assert wr_idem_s2.value.code == 'IdempotencyConflict'
+    with pytest.raises(RepositoryConflict) as wr_idem_s5:
+        pipeline.run_stage5(repo, replace(wr_reuse_s5, expected_revision=wr_reuse_s5.expected_revision + 1))
+    assert wr_idem_s5.value.code == 'IdempotencyConflict'
+    with pytest.raises(RepositoryConflict) as wr_idem_s6:
+        pipeline.finalize_pipeline(repo, replace(wr_reuse_fin, expected_revision=wr_reuse_fin.expected_revision + 1))
+    assert wr_idem_s6.value.code == 'IdempotencyConflict'
+    assert repo.snapshot() == settled
+
+    # CR4 (b): Switch fault injection (.before_switch rollback + retry, and .after_switch lost-response replay)
+    # on body_wrong_rail across Stage 2, Stage 5, and Stage 6.
+    _, wr_fault_s2 = capture(
+        repo, wr_verify_site, 'wr-fault', lineage='wr-lineage', head=wr_ctx.head_ref.id, budget=400
+    )
+    before_wr_fault_s2 = repo.snapshot()
+    with monkeypatch.context() as mp:
+        def _fail_s2_before(point: str) -> None:
+            if point.endswith('.before_switch'):
+                raise OSError('simulated wr stage2 before_switch failure')
+
+        mp.setattr(repo, '_fault_injector', _fail_s2_before)
+        with pytest.raises(OSError, match='simulated wr stage2 before_switch failure'):
+            pipeline.publish_stage2(repo, wr_fault_s2)
+    assert repo.snapshot() == before_wr_fault_s2 and repo.load_attempt('wr-fault').context_ref is None
+
+    with monkeypatch.context() as mp:
+        def _fail_s2_after(point: str) -> None:
+            if point.endswith('.after_switch'):
+                raise OSError('simulated wr stage2 after_switch response loss')
+
+        mp.setattr(repo, '_fault_injector', _fail_s2_after)
+        with pytest.raises(OSError, match='simulated wr stage2 after_switch response loss'):
+            pipeline.publish_stage2(repo, wr_fault_s2)
+    wr_fault_ctx = pipeline.publish_stage2(repo, wr_fault_s2)
+    assert isinstance(wr_fault_ctx, SealedContext) and wr_fault_ctx.head_ref == wr_ctx.head_ref
+
+    wr_fault_s5 = Stage5Request.from_sealed(repo.load_attempt('wr-fault'), wr_fault_ctx, idempotency_key='wr-fault-close')
+    before_wr_fault_s5 = repo.snapshot()
+    with monkeypatch.context() as mp:
+        def _fail_s5_before(point: str) -> None:
+            if point.endswith('.before_switch'):
+                raise OSError('simulated wr stage5 before_switch failure')
+
+        mp.setattr(repo, '_fault_injector', _fail_s5_before)
+        with pytest.raises(OSError, match='simulated wr stage5 before_switch failure'):
+            pipeline.run_stage5(repo, wr_fault_s5)
+    assert repo.snapshot() == before_wr_fault_s5 and repo.load_attempt('wr-fault').phase == 'sealed_open'
+
+    with monkeypatch.context() as mp:
+        def _fail_s5_after(point: str) -> None:
+            if point.endswith('.after_switch'):
+                raise OSError('simulated wr stage5 after_switch response loss')
+
+        mp.setattr(repo, '_fault_injector', _fail_s5_after)
+        with pytest.raises(OSError, match='simulated wr stage5 after_switch response loss'):
+            pipeline.run_stage5(repo, wr_fault_s5)
+    wr_fault_closure = pipeline.run_stage5(repo, wr_fault_s5)
+    wr_fault_rec = repo.read(wr_fault_closure.run_record_ref)
+    assert wr_fault_rec.status == 'sealed_no_publication'
+    assert repo.read(wr_fault_rec.failure_ref).code == 'BodyTargetRailMismatch'
+
+    wr_fault_fin = FinalizePipelineRequest.from_closed(repo.load_attempt('wr-fault'), idempotency_key='wr-fault-fin')
+    before_wr_fault_s6 = repo.snapshot()
+    with monkeypatch.context() as mp:
+        def _fail_s6_before(point: str) -> None:
+            if point.endswith('.before_switch'):
+                raise OSError('simulated wr stage6 before_switch failure')
+
+        mp.setattr(repo, '_fault_injector', _fail_s6_before)
+        s6_unavail = pipeline.finalize_pipeline(repo, wr_fault_fin)
+    assert isinstance(s6_unavail, PublicationUnavailable)
+    assert s6_unavail.operation == 'finalize_pipeline'
+    assert 'simulated wr stage6 before_switch failure' in s6_unavail.message
+    assert repo.snapshot() == before_wr_fault_s6 and repo.read_terminal('wr-fault') is None
+
+    with monkeypatch.context() as mp:
+        def _fail_s6_after(point: str) -> None:
+            if point.endswith('.after_switch'):
+                raise OSError('simulated wr stage6 after_switch response loss')
+
+        mp.setattr(repo, '_fault_injector', _fail_s6_after)
+        wr_fault_recovered = pipeline.finalize_pipeline(repo, wr_fault_fin)
+    settled_fault_s6 = repo.snapshot()
+    wr_fault_term = pipeline.finalize_pipeline(repo, wr_fault_fin)
+    assert wr_fault_recovered == wr_fault_term
+    assert wr_fault_term.deployment_disposition == 'reject' and wr_fault_term.manifest_ref is None
+    assert repo.snapshot() == settled_fault_s6
+
     # R5 prepare_stage5 false-success guard: (a) injected same-version all-pass report, (b) missing evidence + independent exception.
     _, guard_pass_s2 = capture(repo, wr_verify_site, 'wr-guard-pass', lineage='wr-lineage', head=wr_ctx.head_ref.id, budget=400)
     guard_pass_ctx = pipeline.publish_stage2(repo, guard_pass_s2)
@@ -190,7 +282,7 @@ def test_v2_01_stage5_wrong_rail_reuse_false_success_guard_and_enclosure_objects
     ]
 
     # Rebind body to normal on wr-lineage old head -> BindingConflict.
-    clean_site = stage_sample(tmp_path / 'wr-rebound-clean', 'normal')
+    clean_site = copytree(base_normal, tmp_path / 'wr-rebound-clean')
     _, clean_reb_s2 = capture(repo, clean_site, 'wr-rebound', lineage='wr-lineage', head=wr_ctx.head_ref.id, budget=400)
     before_reb = repo.snapshot()
     with pytest.raises(RepositoryConflict) as reb_exc:
@@ -198,7 +290,7 @@ def test_v2_01_stage5_wrong_rail_reuse_false_success_guard_and_enclosure_objects
     assert reb_exc.value.code == 'BindingConflict' and repo.snapshot() == before_reb
 
     # 2. Real body_enclosure failed snapshot: V2-01 independent full object-path & node/component proof + negative controls.
-    enc_site = stage_sample(tmp_path / 'enc-init', 'normal')
+    enc_site = copytree(base_normal, tmp_path / 'enc-init')
     copyfile(FIXTURE / 'failures/body_enclosure/body/context.json', enc_site / 'body/context.json')
     rebind(enc_site)
     _, enc_s2 = capture(repo, enc_site, 'enc-init', lineage='enc-lineage', budget=400)
@@ -218,6 +310,52 @@ def test_v2_01_stage5_wrong_rail_reuse_false_success_guard_and_enclosure_objects
     _assert_v2_01_real_failed_snapshot_objects_and_negative_controls(
         enc_audit.checks, CONTACT_ENCLOSURE, enc_site, enc_snap.state
     )
+
+    # CR3: Clearing actual margins_nm and threshold_nm on T05's violating observation must append InconsistentExternalBodyAudit.
+    from layauto_v2.domain.codec import FrozenMap
+
+    _, enc_cr3_s2 = capture(
+        repo, enc_site, 'enc-cr3-cleared', lineage='enc-lineage', head=enc_ctx.head_ref.id, budget=400
+    )
+    enc_cr3_ctx = pipeline.publish_stage2(repo, enc_cr3_s2)
+    assert isinstance(enc_cr3_ctx, SealedContext)
+    enc_cr3_s5 = Stage5Request.from_sealed(repo.load_attempt('enc-cr3-cleared'), enc_cr3_ctx, idempotency_key='cr3-close')
+    real_check_rules = constraints.check_rules
+
+    with monkeypatch.context() as mp:
+        def _cleared_t05_measurements(view):
+            orig = real_check_rules(view)
+            new_checks = []
+            for chk in orig.checks:
+                if chk.rule.id != CONTACT_ENCLOSURE:
+                    new_checks.append(chk)
+                    continue
+                new_obs = tuple(
+                    replace(
+                        obs,
+                        facts=FrozenMap({**dict(obs.facts), 'margins_nm': None, 'threshold_nm': None}),
+                    ) if obs.kind == 'external_enclosure' and obs.status == 'violation'
+                    else obs
+                    for obs in chk.observations
+                )
+                new_checks.append(replace(chk, observations=new_obs))
+            return replace(orig, checks=tuple(new_checks))
+
+        mp.setattr(constraints, 'check_rules', _cleared_t05_measurements)
+        enc_cr3_closure = pipeline.run_stage5(repo, enc_cr3_s5)
+
+    enc_cr3_rec = repo.read(enc_cr3_closure.run_record_ref)
+    assert enc_cr3_rec.status == 'sealed_no_publication' and enc_cr3_rec.rule_ref is not None
+    enc_cr3_audit = repo.read(enc_cr3_rec.rule_ref)
+    assert [i.code for i in enc_cr3_audit.issues] == [
+        'RuleViolation',
+        'BodyTapEnclosureFailure',
+        'InconsistentExternalBodyAudit',
+    ]
+    assert enc_cr3_audit.issues[-1].sources[0].field == '/checks/external_body_issues'
+    with pytest.raises(ExportError) as enc_cr3_exp:
+        pipeline.export_core_artifacts(repo, 'enc-cr3-cleared', 'cr3-no-export')
+    assert enc_cr3_exp.value.code == 'RunNotExportable'
 
 
 def test_c15_combined_with_wrong_rail_seals_v0_and_retains_both_t04_and_t05_violations(tmp_path):

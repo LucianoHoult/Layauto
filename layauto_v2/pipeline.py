@@ -488,7 +488,12 @@ def prepare_stage5(repository: PublicationRepository, request: Stage5Request, *,
             report = check_rules(view)
             if report.version != view.version or report.catalog != view.catalog:
                 raise RepositoryConflict('BindingConflict', 'rule report differs from the selected run, version or catalog')
-            rules = freeze_rule_audit(binding, report, external_body_issues=external_issues)
+            rules = freeze_rule_audit(
+                binding,
+                report,
+                external_body_issues=external_issues,
+                body_state=mapping(view.snapshot.state['body']),
+            )
         except RepositoryConflict:
             raise
         except Exception as exc:
