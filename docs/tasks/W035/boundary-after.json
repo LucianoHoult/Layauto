@@ -1,0 +1,55 @@
+[
+  {
+    "exit_code": 0,
+    "commit": "f7299efb2e5d15acfda75f4bb398078371deec88",
+    "python": "3.12.16",
+    "yaml": "6.0.4",
+    "case": "mixed",
+    "status": "precontext_failure",
+    "code": "RequiredProjectionUnavailable",
+    "field": "/coordinate_projection/layers/BTAP_N",
+    "matches": true
+  },
+  {
+    "exit_code": 0,
+    "commit": "f7299efb2e5d15acfda75f4bb398078371deec88",
+    "python": "3.12.16",
+    "yaml": "6.0.4",
+    "case": "control",
+    "matches": true,
+    "runs": [
+      {
+        "run": "initial",
+        "stage": "stage5",
+        "code": "RuleViolation"
+      },
+      {
+        "run": "reuse",
+        "stage": "stage5",
+        "code": "RuleViolation"
+      }
+    ],
+    "rebound": "BindingConflict"
+  },
+  {
+    "exit_code": 0,
+    "commit": "f7299efb2e5d15acfda75f4bb398078371deec88",
+    "python": "3.12.16",
+    "yaml": "6.0.4",
+    "case": "wrong-rail",
+    "matches": true,
+    "runs": [
+      {
+        "run": "initial",
+        "stage": "stage5",
+        "code": "BodyTargetRailMismatch"
+      },
+      {
+        "run": "reuse",
+        "stage": "stage5",
+        "code": "BodyTargetRailMismatch"
+      }
+    ],
+    "rebound": "BindingConflict"
+  }
+]

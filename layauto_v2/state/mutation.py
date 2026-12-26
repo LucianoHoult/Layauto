@@ -66,6 +66,7 @@ class ProposedInitialState(ABC):
     body: FrozenMap
     body_evidence: EvidenceRecord
     capture_binding: FrozenMap
+    external_body_issues: tuple[FrozenMap, ...]
     layers: Mapping[str, LayerInitialization]
 
     @abstractmethod

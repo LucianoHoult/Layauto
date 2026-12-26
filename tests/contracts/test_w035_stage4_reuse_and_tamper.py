@@ -1,0 +1,339 @@
+"""W035 Stage 4 planning attribution, cross-run reuse/replay, snapshot tamper guards, C13/C16 preservation, and normal control."""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import replace
+from shutil import copyfile, rmtree
+from unittest.mock import patch
+
+import pytest
+
+from docs.tasks.W027.example import stage_sample
+from layauto_v2 import constraints, pipeline
+from layauto_v2.domain.artifacts import ExportError
+from layauto_v2.domain.codec import FrozenMap
+from layauto_v2.domain.publication import (
+    BaselineSnapshot,
+    FinalizePipelineRequest,
+    InitializationEvent,
+    SealedContext,
+    SnapshotDiagnosticError,
+    Stage5Request,
+    StateHead,
+)
+from layauto_v2.domain.publication_codec import content_ref, decode_record, encode_record
+from layauto_v2.repository import PublicationRepository, RepositoryConflict
+from w005_cases import FIXTURE, rebind, sha
+from w023_cases import capture
+
+
+def _replace_snapshot_in_repo(repo: PublicationRepository, head_ref, new_state: FrozenMap):
+    """Build a recomputed-SHA snapshot + event + head + context chain in a detached repo root for tamper testing."""
+    head = repo.read(head_ref)
+    old_snap = repo.read(head.snapshot_ref)
+    new_snap = replace(old_snap, state=new_state)
+    new_snap_ref = content_ref(new_snap)
+    old_event = repo.read(head.event_ref)
+    new_event = replace(old_event, snapshot_ref=new_snap_ref)
+    new_event_ref = content_ref(new_event)
+    new_head = replace(head, snapshot_ref=new_snap_ref, event_ref=new_event_ref)
+    new_head_ref = content_ref(new_head)
+    return new_snap, new_snap_ref, new_event, new_event_ref, new_head, new_head_ref
+
+
+def test_normal_control_keeps_clean_snapshot_and_wrong_type_reuses_replays_and_blocks_tampering(tmp_path, monkeypatch):
+    repo = PublicationRepository()
+
+    # 1. Normal control: no external_body_issues key, no_change, empty ECO, 3 core artifacts, requires_review.
+    normal_site = stage_sample(tmp_path / 'normal', 'normal')
+    _, normal_s2 = capture(repo, normal_site, 'normal-run', lineage='normal-lineage', budget=400)
+    normal_ctx = pipeline.publish_stage2(repo, normal_s2)
+    assert isinstance(normal_ctx, SealedContext)
+    normal_head = repo.read(normal_ctx.head_ref)
+    normal_snap = repo.read(normal_head.snapshot_ref)
+    assert 'external_body_issues' not in normal_snap.state['checks']
+    assert content_ref(decode_record(encode_record(normal_snap))) == normal_head.snapshot_ref
+
+    normal_s5 = Stage5Request.from_sealed(repo.load_attempt('normal-run'), normal_ctx, idempotency_key='close-normal')
+    normal_closure = pipeline.run_stage5(repo, normal_s5)
+    normal_record = repo.read(normal_closure.run_record_ref)
+    assert normal_record.status == 'no_change' and normal_record.ordered_commit_ids == ()
+    normal_manifest = pipeline.export_core_artifacts(repo, 'normal-run', 'exp-normal')
+    assert len(normal_manifest.objects) == 3
+    normal_validation = pipeline.validate_core_artifacts(repo, 'normal-run', normal_manifest.uri)
+    normal_reporting = pipeline.report_success(repo, 'normal-run', normal_manifest.uri, normal_validation, 'rep-normal')
+    normal_terminal = pipeline.finalize_pipeline(
+        repo,
+        FinalizePipelineRequest.from_closed(
+            repo.load_attempt('normal-run'),
+            idempotency_key='fin-normal',
+            manifest=normal_manifest,
+            validation=normal_validation,
+            reporting=normal_reporting,
+        ),
+    )
+    assert normal_terminal.deployment_disposition == 'requires_review'
+    assert normal_terminal.ordered_commit_ids == ()
+    assert normal_terminal.manifest_ref is not None
+
+    # 2. Stage 4 wrong-type initial seal + post-capture disk deletion + wire roundtrip + causal primary attribution.
+    wt_site = stage_sample(tmp_path / 'wrong-type', 'normal')
+    copyfile(FIXTURE / 'failures/body_wrong_type/body/context.json', wt_site / 'body/context.json')
+    rebind(wt_site)
+    wt_body_sha = sha(wt_site / 'body/context.json')
+
+    # Stage a reuse copy before deleting the initial disk site after capture.
+    wt_reuse_site = stage_sample(tmp_path / 'wrong-type-reuse', 'normal')
+    copyfile(wt_site / 'body/context.json', wt_reuse_site / 'body/context.json')
+    rebind(wt_reuse_site)
+
+    before_init = repo.snapshot()
+    _, init_s2 = capture(repo, wt_site, 'wt-init', lineage='wt-lineage', budget=400)
+    rmtree(wt_site)
+    assert not wt_site.exists()
+
+    init_ctx = pipeline.publish_stage2(repo, init_s2)
+    assert isinstance(init_ctx, SealedContext)
+    after_init = repo.snapshot()
+    init_added = Counter(ref.kind for ref in set(after_init.content_refs) - set(before_init.content_refs))
+    assert init_added['snapshot'] == 1
+    assert init_added['initialization_event'] == 1
+    assert init_added['state_head'] == 1
+    assert init_added['sealed_context'] == 1
+
+    wt_head = repo.read(init_ctx.head_ref)
+    wt_snap = repo.read(wt_head.snapshot_ref)
+    assert content_ref(decode_record(encode_record(wt_snap))) == wt_head.snapshot_ref
+    with pytest.raises(TypeError):
+        wt_snap.state['checks']['external_body_issues']['items'] = ()  # type: ignore[index]
+
+    init_s5 = Stage5Request.from_sealed(repo.load_attempt('wt-init'), init_ctx, idempotency_key='wt-close-1')
+    with patch.object(constraints, 'check_rules', wraps=constraints.check_rules) as checker:
+        init_closure = pipeline.run_stage5(repo, init_s5)
+    assert checker.call_count == 0
+
+    init_rec = repo.read(init_closure.run_record_ref)
+    assert init_rec.status == 'sealed_no_publication' and init_rec.rule_ref is None
+    init_plan = repo.read(init_rec.planning_ref)
+    assert [i.code for i in init_plan.issues] == [
+        'BodyTypeMismatch',
+        'BodyUniqueMatchFailure',
+        'MissingExtractionFact',
+    ]
+    assert [i.sources[0].field for i in init_plan.issues[:2]] == [
+        '/associations/0',
+        '/shapes/4',
+    ]
+    init_fail = repo.read(init_rec.failure_ref)
+    assert init_fail.stage == 'stage4' and init_fail.code == 'BodyTypeMismatch'
+    assert (init_fail.source.uri, init_fail.source.field, init_fail.source.sha256) == (
+        'body/context.json', '/associations/0', wt_body_sha,
+    )
+
+    # R6: Public export refused at stage5_closed before Stage 6 finalization; smuggled manifest conflicts.
+    snap_before_export = repo.snapshot()
+    with pytest.raises(ExportError) as exp_err:
+        pipeline.export_core_artifacts(repo, 'wt-init', 'forbidden-wt-init')
+    assert exp_err.value.code == 'RunNotExportable'
+    assert repo.snapshot() == snap_before_export
+
+    smuggled = FinalizePipelineRequest.from_closed(
+        repo.load_attempt('wt-init'),
+        idempotency_key='wt-smuggle',
+        manifest=normal_manifest,
+        validation=normal_validation,
+        reporting=normal_reporting,
+    )
+    with pytest.raises(RepositoryConflict) as smuggle_err:
+        pipeline.finalize_pipeline(repo, smuggled)
+    assert smuggle_err.value.code == 'BindingConflict'
+    assert repo.snapshot() == snap_before_export
+
+    init_fin_req = FinalizePipelineRequest.from_closed(repo.load_attempt('wt-init'), idempotency_key='wt-fin-1')
+    init_term = pipeline.finalize_pipeline(repo, init_fin_req)
+    assert init_term.deployment_disposition == 'reject'
+    assert init_term.final_snapshot_ref == wt_head.snapshot_ref
+    assert init_term.ordered_commit_ids == ()
+    assert init_term.manifest_ref is None and init_term.validation_ref is None and init_term.reporting_ref is None
+    assert init_rec.failure_ref in init_term.failure_refs
+    with pytest.raises(ExportError) as post_term_err:
+        pipeline.export_core_artifacts(repo, 'wt-init', 'after-terminal')
+    assert post_term_err.value.code == 'RunNotClosed'
+
+    # 3. Cross-run reuse on body_wrong_type: adds only attempt + sealed_context relative to InputsReady.
+    _, reuse_s2 = capture(repo, wt_reuse_site, 'wt-reuse', lineage='wt-lineage', head=init_ctx.head_ref.id, budget=400)
+    rmtree(wt_reuse_site)
+    before_reuse_s2 = repo.snapshot()
+
+    # Fault injection before switch leaves repository untouched.
+    with monkeypatch.context() as mp:
+        def _boom(_point: str) -> None:
+            raise OSError('simulated switch failure')
+
+        mp.setattr(repo, '_fault_injector', _boom)
+        with pytest.raises(OSError, match='simulated switch failure'):
+            pipeline.publish_stage2(repo, reuse_s2)
+    assert repo.snapshot() == before_reuse_s2
+
+    reuse_ctx = pipeline.publish_stage2(repo, reuse_s2)
+    assert isinstance(reuse_ctx, SealedContext) and reuse_ctx.head_ref == init_ctx.head_ref
+    after_reuse_s2 = repo.snapshot()
+    reuse_delta = Counter(ref.kind for ref in set(after_reuse_s2.content_refs) - set(before_reuse_s2.content_refs))
+    assert reuse_delta == Counter({'attempt': 1, 'sealed_context': 1})
+
+    reuse_s5 = Stage5Request.from_sealed(repo.load_attempt('wt-reuse'), reuse_ctx, idempotency_key='wt-close-2')
+    reuse_closure = pipeline.run_stage5(repo, reuse_s5)
+    reuse_rec = repo.read(reuse_closure.run_record_ref)
+    assert reuse_rec.status == 'sealed_no_publication'
+    assert reuse_rec.planning_ref != init_rec.planning_ref
+    assert reuse_rec.failure_ref != init_rec.failure_ref
+    reuse_fail = repo.read(reuse_rec.failure_ref)
+    assert (reuse_fail.stage, reuse_fail.code, reuse_fail.source.field) == ('stage4', 'BodyTypeMismatch', '/associations/0')
+
+    with pytest.raises(ExportError) as reuse_exp_err:
+        pipeline.export_core_artifacts(repo, 'wt-reuse', 'forbidden-wt-reuse')
+    assert reuse_exp_err.value.code == 'RunNotExportable'
+
+    reuse_fin_req = FinalizePipelineRequest.from_closed(repo.load_attempt('wt-reuse'), idempotency_key='wt-fin-2')
+    reuse_term = pipeline.finalize_pipeline(repo, reuse_fin_req)
+    assert reuse_term.deployment_disposition == 'reject'
+
+    # Replay Stage 2, 5, 6 with same key/request -> exact receipt, no new content; same key different content -> conflict.
+    settled = repo.snapshot()
+    assert pipeline.publish_stage2(repo, reuse_s2) == reuse_ctx
+    assert pipeline.run_stage5(repo, reuse_s5) == reuse_closure
+    assert pipeline.finalize_pipeline(repo, reuse_fin_req) == reuse_term
+    assert repo.snapshot() == settled
+
+    with pytest.raises(RepositoryConflict) as idem_s2:
+        pipeline.publish_stage2(repo, replace(reuse_s2, fragment_budget=401))
+    assert idem_s2.value.code == 'IdempotencyConflict'
+    with pytest.raises(RepositoryConflict) as idem_s5:
+        pipeline.run_stage5(repo, replace(reuse_s5, expected_revision=reuse_s5.expected_revision + 1))
+    assert idem_s5.value.code == 'IdempotencyConflict'
+    with pytest.raises(RepositoryConflict) as idem_s6:
+        pipeline.finalize_pipeline(repo, replace(reuse_fin_req, expected_revision=reuse_fin_req.expected_revision + 1))
+    assert idem_s6.value.code == 'IdempotencyConflict'
+    assert repo.snapshot() == settled
+
+    # Rebind body to clean normal while requesting wt-lineage's old head -> BindingConflict, head and prior terminals intact.
+    rebound_site = stage_sample(tmp_path / 'wt-rebound', 'normal')
+    _, rebound_s2 = capture(repo, rebound_site, 'wt-rebound', lineage='wt-lineage', head=init_ctx.head_ref.id, budget=400)
+    before_rebound = repo.snapshot()
+    with pytest.raises(RepositoryConflict) as reb_err:
+        pipeline.publish_stage2(repo, rebound_s2)
+    assert reb_err.value.code == 'BindingConflict'
+    assert repo.snapshot() == before_rebound
+    assert repo.load_head('wt-lineage') == init_ctx.head_ref
+    assert repo.read_terminal('wt-init') == init_term
+    assert repo.read_terminal('wt-reuse') == reuse_term
+
+    # 4. R4 destructive snapshot diagnostic tampering (missing key, deleted secondary cause + recomputed SHA, reordered, wrong field, wrong SHA).
+    tamper_site = stage_sample(tmp_path / 'wt-tamper', 'normal')
+    copyfile(FIXTURE / 'failures/body_wrong_type/body/context.json', tamper_site / 'body/context.json')
+    rebind(tamper_site)
+    _, tamper_s2 = capture(repo, tamper_site, 'wt-tamper-run', lineage='wt-lineage', head=init_ctx.head_ref.id, budget=400)
+    tamper_ctx = pipeline.publish_stage2(repo, tamper_s2)
+    assert isinstance(tamper_ctx, SealedContext)
+
+    orig_items = wt_snap.state['checks']['external_body_issues']['items']
+    assert len(orig_items) == 2
+
+    # Build 5 destructive state variants that still pass FrozenMap construction:
+    missing_key_checks = FrozenMap({k: v for k, v in wt_snap.state['checks'].items() if k != 'external_body_issues'})
+    deleted_secondary_items = (
+        FrozenMap({**dict(orig_items[1]), 'ordinal': 0, 'cause_ordinals': ()}),
+    )
+    reordered_items = (
+        FrozenMap({**dict(orig_items[1]), 'ordinal': 0, 'cause_ordinals': ()}),
+        FrozenMap({**dict(orig_items[0]), 'ordinal': 1, 'cause_ordinals': (0,)}),
+    )
+    wrong_field_items = (
+        FrozenMap({
+            **dict(orig_items[0]),
+            'source': FrozenMap({**dict(orig_items[0]['source']), 'field': '/shapes/5'}),
+        }),
+        orig_items[1],
+    )
+    cross_capture_items = (
+        FrozenMap({
+            **dict(orig_items[0]),
+            'source': FrozenMap({**dict(orig_items[0]['source']), 'sha256': 'f' * 64}),
+        }),
+        orig_items[1],
+    )
+
+    variants = [
+        FrozenMap({**dict(wt_snap.state), 'checks': missing_key_checks}),
+        FrozenMap({
+            **dict(wt_snap.state),
+            'checks': FrozenMap({
+                **dict(missing_key_checks),
+                'external_body_issues': FrozenMap({'schema_version': 1, 'items': deleted_secondary_items}),
+            }),
+        }),
+        FrozenMap({
+            **dict(wt_snap.state),
+            'checks': FrozenMap({
+                **dict(missing_key_checks),
+                'external_body_issues': FrozenMap({'schema_version': 1, 'items': reordered_items}),
+            }),
+        }),
+        FrozenMap({
+            **dict(wt_snap.state),
+            'checks': FrozenMap({
+                **dict(missing_key_checks),
+                'external_body_issues': FrozenMap({'schema_version': 1, 'items': wrong_field_items}),
+            }),
+        }),
+        FrozenMap({
+            **dict(wt_snap.state),
+            'checks': FrozenMap({
+                **dict(missing_key_checks),
+                'external_body_issues': FrozenMap({'schema_version': 1, 'items': cross_capture_items}),
+            }),
+        }),
+    ]
+
+    tamper_attempt = repo.load_attempt('wt-tamper-run')
+    for bad_state in variants:
+        new_snap, new_snap_ref, new_ev, new_ev_ref, new_head, new_head_ref = _replace_snapshot_in_repo(
+            repo, init_ctx.head_ref, bad_state
+        )
+        new_sealed = replace(tamper_ctx, head_ref=new_head_ref)
+        new_sealed_ref = content_ref(new_sealed)
+        new_attempt = replace(tamper_attempt, context_ref=new_sealed_ref)
+        new_attempt_ref = content_ref(new_attempt)
+        extra_contents = (
+            (new_snap_ref, encode_record(new_snap)),
+            (new_ev_ref, encode_record(new_ev)),
+            (new_head_ref, encode_record(new_head)),
+            (new_sealed_ref, encode_record(new_sealed)),
+            (new_attempt_ref, encode_record(new_attempt)),
+        )
+        attempts_dict = dict(repo._root.attempts)
+        attempts_dict['wt-tamper-run'] = new_attempt_ref
+        heads_dict = dict(repo._root.heads)
+        heads_dict['wt-lineage'] = new_head_ref
+
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                repo,
+                '_root',
+                replace(
+                    repo._root,
+                    attempts=tuple(attempts_dict.items()),
+                    heads=tuple(heads_dict.items()),
+                    contents=repo._root.contents + extra_contents,
+                ),
+            )
+            with pytest.raises(SnapshotDiagnosticError):
+                pipeline.open_constraint_context(repo, 'wt-tamper-run', new_sealed_ref)
+
+            # A sealed run encountering corrupt snapshot diagnostics closes as InternalStageFailure, never physical pass/error.
+            bad_s5 = Stage5Request('wt-tamper-run', 'wt-lineage', new_attempt.revision, new_sealed_ref, new_head_ref, 'tamper-close')
+            bad_closure = pipeline.run_stage5(repo, bad_s5)
+            bad_rec = repo.read(bad_closure.run_record_ref)
+            bad_fail = repo.read(bad_rec.failure_ref)
+            assert bad_rec.status == 'sealed_no_publication'
+            assert bad_fail.category == 'internal' and bad_fail.code == 'InternalStageFailure'

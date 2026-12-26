@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from dataclasses import fields, is_dataclass
 
+from layauto_v2.derive.body_relations import verify_candidate_body_diagnostics
 from layauto_v2.domain.circuit import SemanticCircuitDraft
 from layauto_v2.domain.codec import FrozenMap, Value, freeze
 from layauto_v2.domain.geometry import source_value
+from layauto_v2.domain.publication import EXTERNAL_BODY_ISSUES_VERSION
 from .layer_checks import LayerInitializationChecks
 from .mutation import ProposedInitialState
 
@@ -76,8 +78,19 @@ def snapshot_state(checks: LayerInitializationChecks) -> FrozenMap:
     if not checks.passed:
         raise ValueError('snapshot requires complete layer checks')
     c = checks.candidate
+    verified_external = verify_candidate_body_diagnostics(c)
     index, graph = c.occupancy, c.connectivity
     model = index.model
+    checks_entry: dict[str, Value] = {
+        'comparator': source_value(checks.comparator),
+        'frame_rule': source_value(checks.frame_rule),
+        'lifecycle_operator': source_value(checks.lifecycle_operator),
+    }
+    if verified_external:
+        checks_entry['external_body_issues'] = FrozenMap({
+            'schema_version': EXTERNAL_BODY_ISSUES_VERSION,
+            'items': verified_external,
+        })
     return FrozenMap({
         'current': current_value(c.current), 'semantic_assurance': 'committed_unverified',
         'geometry': _geometry(c),
@@ -93,8 +106,7 @@ def snapshot_state(checks: LayerInitializationChecks) -> FrozenMap:
                           'effective_reconstructed': row.initialization.effective_reconstructed,
                           'gate_track_numbers_available': row.gate_track_numbers_available}
                    for name, row in checks.layers.items()},
-        'checks': {'comparator': source_value(checks.comparator), 'frame_rule': source_value(checks.frame_rule),
-                   'lifecycle_operator': source_value(checks.lifecycle_operator)},
+        'checks': checks_entry,
         'occupancy': tuple({'view': f.view, 'layer': f.layer, 'record_id': f.record_id.sha256,
                             'indices': f.indices, 'rect': f.rect.bounds,
                             'region_id': None if f.region_ref is None else f.region_ref.sha256,

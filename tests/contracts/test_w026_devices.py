@@ -1,6 +1,8 @@
 """Device rule contrasts through the complete read-only entry point."""
 from shutil import copyfile
 
+from layauto_v2.domain.publication import SealedContext, Stage5Request
+from layauto_v2.pipeline import publish_stage2, run_stage5
 from layauto_v2.repository import PublicationRepository
 from w005_cases import FIXTURE, rebind, sha, without_cache
 from w010_cases import append_records
@@ -8,7 +10,6 @@ from w011_cases import change_cdl
 from w013_cases import rewrite_net_response
 from w023_cases import capture, sample
 from w026_cases import inspect_published, stage_rules
-from w034_cases import rejected
 
 
 def test_correct_count_wrong_target_length(tmp_path):
@@ -25,17 +26,36 @@ def test_correct_count_wrong_target_length(tmp_path):
     assert {obs.object_ids[0]: obs.facts['qualified_count'] for obs in counts} == {'MN0': 5, 'MP0': 7}
 
 
-def test_wrong_external_rail_rejected_at_terminal_assembly(tmp_path):
+def test_wrong_external_rail_rejected_at_stage5_after_sealing(tmp_path):
     root = stage_rules(tmp_path, 'normal')
     copyfile(FIXTURE / 'failures/body_wrong_rail/body/context.json', root / 'body/context.json')
     rebind(root)
     repo = PublicationRepository()
     _, request = capture(repo, root, 'rail', lineage='rail', budget=400)
-    issue = rejected(repo, request)
-    assert issue.message.startswith('terminal_relations:')
-    assert issue.code == 'BodyTargetRailMismatch'
-    assert issue.source.uri == 'body/context.json' and issue.source.field == '/associations/0/expected_semantic_rail'
-    assert issue.source.sha256 == sha(root / issue.source.uri) and repo.load_head('rail') is None
+    sealed = publish_stage2(repo, request)
+    assert isinstance(sealed, SealedContext)
+    head_ref = repo.load_head('rail')
+    assert head_ref == sealed.head_ref
+    head = repo.read(head_ref)
+    assert head.version == 0 and head.eco_commits == ()
+
+    close = Stage5Request.from_sealed(repo.load_attempt('rail'), sealed, idempotency_key='close')
+    closure = run_stage5(repo, close)
+    record = repo.read(closure.run_record_ref)
+    assert record.status == 'sealed_no_publication' and record.final_snapshot_ref == head.snapshot_ref
+    assert record.rule_ref is not None
+    failure = repo.read(record.failure_ref)
+    assert failure.stage == 'stage5' and failure.category == 'constraint'
+    assert failure.code == 'BodyTargetRailMismatch'
+    assert failure.source.uri == 'body/context.json' and failure.source.field == '/associations/0/expected_semantic_rail'
+    assert failure.source.sha256 == sha(root / failure.source.uri)
+
+    rule_audit = repo.read(record.rule_ref)
+    assert [row['id'] for row in rule_audit.checks if row['status'] != 'pass'] == ['T04.body']
+    t04, = (row for row in rule_audit.checks if row['id'] == 'T04.body')
+    obs, = (o for o in t04['observations'] if o['kind'] == 'body_to_rail' and o['status'] == 'violation')
+    assert obs['object_ids'][0] == 'MN0'
+    assert obs['facts']['claim'] == 'VDD' and obs['facts']['observed_nets'] == ('VSS',)
 
 
 def test_declared_drain_contrasted_with_observed_component(tmp_path):

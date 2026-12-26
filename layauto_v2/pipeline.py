@@ -281,9 +281,9 @@ def publish_stage2(repository: PublicationRepository, request: Stage2Request
                                       f'{exc.result.required_fragments} fragments required, budget {exc.result.budget}',
                                       exc.result.exceeded_at.record_source)
             else:
-                if not exc.result.issues:
+                if exc.blocking_issue is None:
                     raise
-                issue = exc.result.issues[0]
+                issue = exc.blocking_issue
         except InitializationRejected as exc:
             if exc.issue is None:
                 raise
@@ -334,10 +334,41 @@ def _constraint_owner(name: str, value: FrozenMap, snapshot: BaselineSnapshot,
     return EvidenceRecord(name, document, (source.ref(),))
 
 
+def _body_evidence_owner(value: FrozenMap, snapshot: BaselineSnapshot,
+                         tool: ToolRunResult) -> EvidenceRecord:
+    """Authenticate the bound raw body_context and GDS roles against snapshot binding and tool run."""
+    from layauto_v2.domain.geometry import mapping, text
+    from layauto_v2.importers.config import load_document
+
+    inputs = mapping(mapping(value['config'])['inputs'])
+    body_uri = text(inputs['body_context'])
+    gds_uri = text(inputs['gds'])
+    bound_sources = mapping(snapshot.binding['sources'])
+    body_source = next((s for s in tool.sources if s.uri == body_uri), None)
+    gds_source = next((s for s in tool.sources if s.uri == gds_uri), None)
+    if (body_source is None or body_source.sha256 != bound_sources.get(body_uri)
+            or gds_source is None or gds_source.sha256 != bound_sources.get(gds_uri)
+            or body_source.uri == gds_source.uri):
+        raise RepositoryConflict(
+            'BindingConflict',
+            f'{tool.run_id}: /inputs/body_context or /inputs/gds has no matching bound capture',
+        )
+    limits = mapping(mapping(mapping(value['tech'])['formats'])['limits'])
+    document = load_document(
+        body_source,
+        max_bytes=cast(int, limits['max_bytes_per_text_file']),
+        max_depth=cast(int, limits['max_json_depth']),
+    )
+    if document != mapping(value['body']):
+        raise RepositoryConflict('BindingConflict', f'{body_uri}: captured body context differs from sealed body evidence')
+    return EvidenceRecord('body', document, (body_source.ref(), gds_source.ref()))
+
+
 def open_constraint_context(repository: PublicationRepository, run_id: str,
                             context_ref: ContentRef | None) -> ConstraintContext:
     """Resolve only stored references. A reusing run keeps its own input audit and the original snapshot."""
     from layauto_v2.constraints.drc_context import CheckedVersion, ConstraintContext
+    from layauto_v2.derive.body_relations import verify_snapshot_body_diagnostics
     from layauto_v2.domain.geometry import mapping
     from layauto_v2.domain.source_location import ref_from_location
     from layauto_v2.normalization.semantic import build_source_operands
@@ -374,8 +405,11 @@ def open_constraint_context(repository: PublicationRepository, run_id: str,
     if snapshot.checkpoint_ref != sealed.checkpoint_ref:
         repository.read(snapshot.checkpoint_ref)
     tool = cast(ToolRunResult, repository.read(checkpoint.tool_ref))
+    drawn = _constraint_owner('drawn', value, snapshot, tool)
+    derived = _constraint_owner('derived', value, snapshot, tool)
     rules = _constraint_owner('rules', value, snapshot, tool)
     physical = _constraint_owner('physical', value, snapshot, tool)
+    body_evidence = _body_evidence_owner(value, snapshot, tool)
     version = CheckedVersion(context_ref, sealed.checkpoint_ref, checkpoint.tool_ref, sealed.head_ref,
                              head.snapshot_ref, snapshot.checkpoint_ref, snapshot.version)
     # Reuse W007's interpretation of *this checking run's* original source CDL.
@@ -384,6 +418,16 @@ def open_constraint_context(repository: PublicationRepository, run_id: str,
     original = EvidenceRecord('source_cdl', cdl, (ref_from_location(mapping(cdl['source'])),))
     source_circuit = build_source_operands(original, mapping(value['tech']), mapping(value['header']),
                                           mapping(value['tech_bundle']))
+    verify_snapshot_body_diagnostics(
+        snapshot.state,
+        body_evidence=body_evidence,
+        source_circuit=source_circuit,
+        drawn=drawn,
+        derived=derived,
+        physical=physical,
+        rules=rules,
+        allowed_sources={(s.uri, s.sha256) for s in tool.sources},
+    )
     return ConstraintContext._published(version, snapshot, RuleCatalog.from_owner(rules.payload, rules.sources[0]),
                                         physical, value, current_value(source_circuit), target, head.eco_commits)
 
@@ -402,6 +446,8 @@ def prepare_stage5(repository: PublicationRepository, request: Stage5Request, *,
     """
     from layauto_v2.constraints import check_rules
     from layauto_v2.constraints.audit import freeze_rule_audit
+    from layauto_v2.domain.geometry import mapping
+    from layauto_v2.domain.publication import validate_external_body_issues_structure
     from layauto_v2.planning import plan_no_change
 
     if type(request) is not Stage5Request:
@@ -420,6 +466,7 @@ def prepare_stage5(repository: PublicationRepository, request: Stage5Request, *,
     binding = AuditBinding(request.context_ref, sealed.target_ref, sealed.head_ref, head.snapshot_ref)
 
     started = perf_counter()
+    view: ConstraintContext | None = None
     try:
         view = open_constraint_context(repository, request.run_id, request.context_ref)
         plan = plan_no_change(view, binding)
@@ -432,12 +479,16 @@ def prepare_stage5(repository: PublicationRepository, request: Stage5Request, *,
         on_timing('planning', perf_counter() - started)
     rules = None
     if not planning.issues:
+        assert view is not None
         started = perf_counter()
         try:
+            external_issues = validate_external_body_issues_structure(
+                mapping(view.snapshot.state['checks']), require_base_keys=True
+            )
             report = check_rules(view)
             if report.version != view.version or report.catalog != view.catalog:
                 raise RepositoryConflict('BindingConflict', 'rule report differs from the selected run, version or catalog')
-            rules = freeze_rule_audit(binding, report)
+            rules = freeze_rule_audit(binding, report, external_body_issues=external_issues)
         except RepositoryConflict:
             raise
         except Exception as exc:

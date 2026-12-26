@@ -79,6 +79,7 @@ class _AssembledInitialState(ProposedInitialState):
         object.__setattr__(self, 'body', terminal.body)
         object.__setattr__(self, 'body_evidence', terminal.body_evidence)
         object.__setattr__(self, 'capture_binding', terminal.capture_binding)
+        object.__setattr__(self, 'external_body_issues', facts.external_body_issues)
         object.__setattr__(self, 'layers', MappingProxyType(_layers(facts.occupancy)))
 
 

@@ -3,11 +3,12 @@ from collections import Counter
 
 from docs.tasks.W022.review_probe import read_rectangles
 from layauto_v2.constraints import check_m1_spacing, check_spacing
+from layauto_v2.domain.publication import SealedContext, Stage5Request
+from layauto_v2.pipeline import publish_stage2, run_stage5
 from layauto_v2.repository import PublicationRepository
 from w005_cases import read_json, sha
 from w023_cases import capture
 from w026_cases import inspect_published, stage_rules
-from w034_cases import rejected
 
 
 T05, T06, T07 = 'T05.contact_enclosure', 'T06.li_spacing', 'T07.m1_spacing'
@@ -122,16 +123,36 @@ def test_cut_gap_from_real_effective_pieces(tmp_path):
     assert cut.source.sha256 == sha(root / 'source.gds')
 
 
-def test_touching_external_rail_refused_before_publication(tmp_path):
+def test_touching_external_rail_rejected_at_stage5_after_sealing(tmp_path):
     repo = PublicationRepository()
     root = stage_rules(tmp_path, 'body_enclosure')
     body = root / 'body/context.json'
     shapes = {s['id']: s['bbox'] for s in read_json(body)['shapes']}
-    assert min(margins(shapes['MN.ext'], shapes['TN.ext'])) == 0
+    expected_margins = margins(shapes['MN.ext'], shapes['TN.ext'])
+    assert min(expected_margins) == 0
     _, request = capture(repo, root, 'zero', lineage='zero', budget=400)
-    issue = rejected(repo, request)
-    assert issue.message.startswith('terminal_relations:')
-    assert issue.code == 'BodyTapEnclosureFailure'
-    assert (issue.source.uri, issue.source.field) == ('body/context.json', '/shapes/4')
-    assert issue.source.sha256 == sha(body)
-    assert repo.load_head('zero') is None
+    sealed = publish_stage2(repo, request)
+    assert isinstance(sealed, SealedContext)
+    head_ref = repo.load_head('zero')
+    assert head_ref == sealed.head_ref
+    head = repo.read(head_ref)
+    assert head.version == 0 and head.eco_commits == ()
+    assert repo.read(head.snapshot_ref).state['body']['local_graph_union'] is False
+
+    close = Stage5Request.from_sealed(repo.load_attempt('zero'), sealed, idempotency_key='close')
+    closure = run_stage5(repo, close)
+    record = repo.read(closure.run_record_ref)
+    assert record.status == 'sealed_no_publication' and record.final_snapshot_ref == head.snapshot_ref
+    assert record.rule_ref is not None
+    failure = repo.read(record.failure_ref)
+    assert failure.stage == 'stage5' and failure.category == 'constraint'
+    assert failure.code == 'BodyTapEnclosureFailure'
+    assert (failure.source.uri, failure.source.field) == ('body/context.json', '/shapes/4')
+    assert failure.source.sha256 == sha(body)
+
+    rule_audit = repo.read(record.rule_ref)
+    assert [row['id'] for row in rule_audit.checks if row['status'] != 'pass'] == [T05]
+    t05, = (row for row in rule_audit.checks if row['id'] == T05)
+    rail, = (o for o in t05['observations'] if o['kind'] == 'external_enclosure' and o['object_ids'] == ('TN.ext', 'MN.ext'))
+    assert rail['status'] == 'violation'
+    assert tuple(rail['facts']['margins_nm']) == expected_margins and rail['facts']['threshold_nm'] == 1

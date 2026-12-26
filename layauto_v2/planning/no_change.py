@@ -10,7 +10,9 @@ from layauto_v2.constraints.result import Observation, RuleGap
 from layauto_v2.domain.codec import FrozenMap, Value
 from layauto_v2.domain.evidence import SourceRef
 from layauto_v2.domain.geometry import mapping, sequence, text
-from layauto_v2.domain.publication import AuditBinding, AuditIssue, PlanningAudit
+from layauto_v2.domain.publication import (
+    AuditBinding, AuditIssue, PlanningAudit, order_external_body_issues, validate_external_body_issues_structure,
+)
 from layauto_v2.domain.publication_codec import content_ref
 from layauto_v2.domain.source_location import ref_from_location
 from layauto_v2.repository import RepositoryConflict
@@ -101,8 +103,26 @@ def _difference_issues(view: ConstraintContext) -> Iterator[tuple[Observation, A
                AuditIssue(code, f'{name}.{label} requires {text(delta["required_capability"])}', sources))
 
 
-def _terminal_observations(view: ConstraintContext, current: dict[GoalKey, Goal],
-                           target: dict[GoalKey, Goal]) -> Iterator[tuple[Observation, AuditIssue | None]]:
+def _device_external_causes(external_items: tuple[FrozenMap, ...], device_name: str) -> tuple[AuditIssue, ...]:
+    selected = tuple(
+        int(item['ordinal']) for item in external_items
+        if isinstance(item['ordinal'], int) and device_name in sequence(item['device_ids'])
+    )
+    if not selected:
+        return ()
+    ordered = order_external_body_issues(external_items, selected)
+    return tuple(
+        AuditIssue(text(item['code']), text(item['message']), (ref_from_location(mapping(item['source'])),))
+        for item in ordered
+    )
+
+
+def _terminal_observations(
+    view: ConstraintContext,
+    current: dict[GoalKey, Goal],
+    target: dict[GoalKey, Goal],
+    external_items: tuple[FrozenMap, ...],
+) -> Iterator[tuple[Observation, tuple[AuditIssue, ...]]]:
     """W014 retains the independently observed net and the local or external support path."""
     relations: dict[GoalKey, tuple[int, FrozenMap]] = {}
     ref = view.version.snapshot_ref
@@ -124,9 +144,14 @@ def _terminal_observations(view: ConstraintContext, current: dict[GoalKey, Goal]
         agrees = supported and observed == (declaration,) == (desired,)
         facts = FrozenMap({'current': declaration, 'target': desired, 'observed_net_ids': observed,
                            'support_status': relation.get('support_status'), 'component_refs': relation.get('component_refs')})
+        terminal_issues: tuple[AuditIssue, ...] = ()
+        if not agrees:
+            derived = AuditIssue('ExtractionRelationMismatch' if supported else 'MissingExtractionFact',
+                                 '.'.join(key[1:]) + f' observed {observed}', sources)
+            causes = _device_external_causes(external_items, key[2]) if key[3] == 'B' else ()
+            terminal_issues = (*causes, derived)
         yield (Observation('terminal_extraction', key[1:], 'pass' if agrees else 'violation', facts, sources),
-               None if agrees else AuditIssue('ExtractionRelationMismatch' if supported else 'MissingExtractionFact',
-                                              '.'.join(key[1:]) + f' observed {observed}', sources))
+               terminal_issues)
 
 
 def _recognition_issue(obs: Observation) -> AuditIssue:
@@ -153,6 +178,9 @@ def plan_no_change(view: ConstraintContext, binding: AuditBinding) -> NoChangePl
     if binding != AuditBinding(version.context_ref, content_ref(view.target), version.head_ref, version.snapshot_ref):
         raise RepositoryConflict('BindingConflict', 'planning input differs from the bound context, target or version')
 
+    external_items = validate_external_body_issues_structure(
+        mapping(view.snapshot.state['checks']), require_base_keys=True
+    )
     observations: list[FrozenMap] = []
     issues: list[AuditIssue] = []
     for obs, issue in _difference_issues(view):
@@ -181,10 +209,9 @@ def plan_no_change(view: ConstraintContext, binding: AuditBinding) -> NoChangePl
         issues.append(AuditIssue('MissingExtractionFact', f'{exc.issue.code}: {exc.issue.message}', (exc.issue.source,)))
 
     try:
-        for obs, terminal_issue in _terminal_observations(view, current, target):
+        for obs, terminal_issues in _terminal_observations(view, current, target, external_items):
             observations.append(obs.to_value())
-            if terminal_issue:
-                issues.append(terminal_issue)
+            issues.extend(terminal_issues)
     except RuleGap as exc:
         issues.append(AuditIssue('MissingExtractionFact', f'{exc.issue.code}: {exc.issue.message}', (exc.issue.source,)))
 

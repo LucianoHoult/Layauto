@@ -7,9 +7,14 @@ from dataclasses import replace
 from itertools import combinations
 
 from layauto_v2.domain.codec import FrozenMap
-from layauto_v2.domain.geometry import source_value
-from layauto_v2.domain.policy import LI_SPACING, M1_SPACING, REQUIRED_M1_RULES
-from layauto_v2.domain.publication import AuditBinding, AuditIssue, RuleAudit
+from layauto_v2.domain.evidence import SourceRef
+from layauto_v2.domain.geometry import mapping, sequence, source_value, text
+from layauto_v2.domain.policy import BODY, CONTACT_ENCLOSURE, LI_SPACING, M1_SPACING, REQUIRED_M1_RULES
+from layauto_v2.domain.publication import (
+    EXTERNAL_BODY_ISSUES_VERSION, AuditBinding, AuditIssue, RuleAudit,
+    order_external_body_issues, validate_external_body_issues_structure,
+)
+from layauto_v2.domain.source_location import ref_from_location
 from layauto_v2.tech.rules import RuleRecord
 
 from .result import MissingRule, PairMeasurement, RuleCheck, RuleReport, ShapeWitness
@@ -105,12 +110,68 @@ def _spacing_pair_issues(check: RuleCheck) -> Iterator[AuditIssue]:
                 yield issue('MissingSpacingPair', f'missing pair {left}, {right}', objects[left], objects[right])
 
 
-def freeze_rule_audit(binding: AuditBinding, report: RuleReport) -> RuleAudit:
+def _external_audit_issue(item: FrozenMap) -> AuditIssue:
+    return AuditIssue(text(item['code']), text(item['message']), (ref_from_location(mapping(item['source'])),))
+
+
+def _matches_rule_evidence(item: FrozenMap, check: RuleCheck) -> bool:
+    check_kind = text(item['check'])
+    item_source = ref_from_location(mapping(item['source']))
+    if check_kind == 'external_rail_claim':
+        if check.rule.id != BODY or check.status != 'violation' or check.issue is not None:
+            return False
+        expected_ids = tuple(text(v) for v in (*sequence(item['device_ids']), *sequence(item['path_objects'])))
+        return any(
+            obs.kind == 'body_to_rail' and obs.status == 'violation' and obs.object_ids == expected_ids
+            and any(s.uri == item_source.uri and s.sha256 == item_source.sha256
+                    and item_source.field == f'{s.field}/expected_semantic_rail' for s in obs.sources)
+            for obs in check.observations
+        )
+    if check_kind == 'external_tap_enclosure':
+        if check.rule.id != CONTACT_ENCLOSURE or check.status != 'violation' or check.issue is not None:
+            return False
+        tap_id = text(item['tap_id'])
+        candidates = {text(v) for v in sequence(item['object_ids'])[1:]}
+        return any(
+            obs.kind == 'external_enclosure' and obs.status == 'violation'
+            and len(obs.object_ids) == 2 and obs.object_ids[0] == tap_id
+            and obs.object_ids[1] in candidates and item_source in obs.sources
+            for obs in check.observations
+        )
+    if check_kind == 'external_tap_unique_match':
+        return (
+            check.rule.id == CONTACT_ENCLOSURE and check.status == 'indeterminate'
+            and check.issue is not None and check.issue.code == 'UnconfirmedConnectorMatch'
+            and check.issue.source == item_source
+        )
+    return False
+
+
+def freeze_rule_audit(binding: AuditBinding, report: RuleReport, *,
+                      external_body_issues: tuple[FrozenMap, ...] = ()) -> RuleAudit:
+    validated_external: tuple[FrozenMap, ...] = ()
+    if external_body_issues:
+        validated_external = validate_external_body_issues_structure(
+            FrozenMap({'external_body_issues': FrozenMap({
+                'schema_version': EXTERNAL_BODY_ISSUES_VERSION,
+                'items': external_body_issues,
+            })})
+        )
+    matched_by_check: dict[int, list[int]] = {idx: [] for idx in range(len(report.checks))}
+    matched_ordinals: set[int] = set()
+    for check_idx, check in enumerate(report.checks):
+        for ordinal, ext_item in enumerate(validated_external):
+            if ordinal not in matched_ordinals and _matches_rule_evidence(ext_item, check):
+                matched_by_check[check_idx].append(ordinal)
+                matched_ordinals.add(ordinal)
+
     counts = Counter(check.rule.id for check in report.checks)
-    issues = []
+    issues: list[AuditIssue] = []
     catalog = replace(report.catalog.source, field='/rules')
     declarations = {rule.id: rule for rule in report.catalog.rules}
-    for check in report.checks:
+    for check_idx, check in enumerate(report.checks):
+        ordered_causes = order_external_body_issues(validated_external, tuple(matched_by_check[check_idx]))
+        issues.extend(_external_audit_issue(entry) for entry in ordered_causes)
         issue = _issue(check)
         if issue is not None:
             issues.append(issue)
@@ -127,4 +188,17 @@ def freeze_rule_audit(binding: AuditBinding, report: RuleReport) -> RuleAudit:
         if counts[rule_id] != 1:
             issues.append(AuditIssue('IncompleteRuleReport', f'{rule_id}: expected one result, found {counts[rule_id]}',
                                      (catalog,)))
+    unmatched = tuple(ordinal for ordinal in range(len(validated_external)) if ordinal not in matched_ordinals)
+    if unmatched:
+        ordered_unmatched = order_external_body_issues(validated_external, unmatched)
+        issues.extend(_external_audit_issue(entry) for entry in ordered_unmatched)
+        unmatched_sources = tuple(ref_from_location(mapping(entry['source'])) for entry in ordered_unmatched)
+        issues.append(AuditIssue(
+            'InconsistentExternalBodyAudit',
+            'rule report lacks corresponding evidence for snapshot external body diagnostics',
+            tuple(dict.fromkeys((
+                SourceRef(binding.snapshot_ref.id, binding.snapshot_ref.digest, field='/checks/external_body_issues'),
+                *unmatched_sources,
+            ))),
+        ))
     return RuleAudit(binding, tuple(_row(check) for check in report.checks), tuple(issues))

@@ -1,0 +1,444 @@
+"""Unit tests for W035 two-step body evaluation, external issue schema, and causal ordering."""
+from __future__ import annotations
+
+from dataclasses import replace
+from fractions import Fraction
+from pathlib import Path
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+for extra in (ROOT / 'tests/contracts', ROOT / 'tests/support'):
+    if str(extra) not in sys.path:
+        sys.path.insert(0, str(extra))
+
+from analysis_inputs import materialize
+from docs.tasks.W027.example import stage_sample
+from layauto_v2.analysis import AnalysisRequest, analyze_cell
+from layauto_v2.constraints.audit import freeze_rule_audit
+from layauto_v2.constraints.result import RuleCheck, RuleReport
+from layauto_v2.derive.body_relations import audit_body_from_stage2_draft
+from layauto_v2.domain.codec import FrozenMap
+from layauto_v2.domain.evidence import SourceRef
+from layauto_v2.domain.geometry import source_value
+from layauto_v2.domain.publication import (
+    EXTERNAL_BODY_ISSUES_VERSION,
+    AuditBinding,
+    BaselineSnapshot,
+    ContentRef,
+    SnapshotDiagnosticError,
+    order_external_body_issues,
+    validate_external_body_issues_structure,
+)
+from layauto_v2.domain.results import EvidenceIssue
+from layauto_v2.importers.reader import read_inputs
+from layauto_v2.tech.rules import RuleCatalog
+from w005_cases import FIXTURE, apply_case, rebind, without_cache
+from w010_cases import build_local
+from w013_cases import rewrite_net_response
+from w014_cases import change_body, neutral, relation_map
+
+
+def _sample_source(field: str = '/shapes/4') -> FrozenMap:
+    return source_value(SourceRef('body/context.json', 'a' * 64, field=field))
+
+
+def _sample_item(
+    ordinal: int = 0,
+    *,
+    check: str = 'external_tap_unique_match',
+    code: str = 'BodyUniqueMatchFailure',
+    field: str = '/shapes/4',
+    object_ids: tuple[str, ...] = ('TN.ext',),
+    device_ids: tuple[str, ...] = ('MN0',),
+    association_indices: tuple[int, ...] = (0,),
+    tap_id: str | None = 'TN.ext',
+    path_objects: tuple[str, ...] | None = None,
+    cause_ordinals: tuple[int, ...] = (),
+) -> FrozenMap:
+    return FrozenMap({
+        'ordinal': ordinal,
+        'check': check,
+        'category': 'binding',
+        'code': code,
+        'message': f'{check} diagnostic {ordinal}',
+        'source': _sample_source(field),
+        'object_ids': object_ids,
+        'device_ids': device_ids,
+        'association_indices': association_indices,
+        'tap_id': tap_id,
+        'path_objects': path_objects,
+        'cause_ordinals': cause_ordinals,
+    })
+
+
+def _base_checks(**extra: object) -> FrozenMap:
+    base: dict[str, object] = {
+        'comparator': _sample_source('/comparator'),
+        'frame_rule': _sample_source('/rules/0'),
+        'lifecycle_operator': _sample_source('/operators/lifecycle'),
+    }
+    base.update(extra)
+    return FrozenMap(base)
+
+
+@pytest.fixture(scope='module')
+def shared_local(tmp_path_factory):
+    root = stage_sample(tmp_path_factory.mktemp('w035-unit-local'), 'normal')
+    without_cache(root)
+    local = build_local(root).value
+    assert local is not None
+    snapshot_bytes = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
+    return root, local, snapshot_bytes
+
+
+def _restore_site(root: Path, files: dict[Path, bytes]) -> Path:
+    for current in list(root.rglob('*')):
+        if current.is_file() and current not in files:
+            current.unlink()
+    for path, content in files.items():
+        if not path.is_file() or path.read_bytes() != content:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+    return root
+
+
+def _evaluate_site_with_local(site: Path, local):
+    draft = neutral(site, local)
+    audit = audit_body_from_stage2_draft(
+        draft.local, draft.source, draft.channel_observations,
+        draft.annotation, draft.body_evidence, draft.capture_binding,
+    )
+    return audit, draft
+
+
+def test_external_body_issues_structure_and_causal_topological_ordering():
+    assert validate_external_body_issues_structure(_base_checks(), require_base_keys=True) == ()
+
+    path = ('b' * 64, 'BN.ext', 'TN.ext', 'MN.ext', 'c' * 64)
+    tap_issue = _sample_item(0, cause_ordinals=(1,))
+    type_issue = _sample_item(
+        1,
+        check='external_object_type',
+        code='BodyTypeMismatch',
+        field='/associations/0',
+        object_ids=('TN.ext',),
+        path_objects=path,
+    )
+    assoc_tap_issue = _sample_item(
+        2,
+        check='external_association_tap_match',
+        code='BodyUniqueMatchFailure',
+        field='/associations/0/tap',
+        object_ids=('TN.ext', 'BN.ext', 'MN.ext'),
+        path_objects=path,
+        cause_ordinals=(0,),
+    )
+    orphan_issue = _sample_item(
+        3,
+        check='external_tap_unique_match',
+        code='BodyUniqueMatchFailure',
+        field='/shapes/6',
+        object_ids=('orphan',),
+        device_ids=(),
+        association_indices=(),
+        tap_id='orphan',
+    )
+    checks = _base_checks(external_body_issues=FrozenMap({
+        'schema_version': EXTERNAL_BODY_ISSUES_VERSION,
+        'items': (tap_issue, type_issue, assoc_tap_issue, orphan_issue),
+    }))
+    validated = validate_external_body_issues_structure(checks, require_base_keys=True)
+    assert len(validated) == 4
+    ordered_all = order_external_body_issues(validated)
+    assert tuple(item['ordinal'] for item in ordered_all) == (1, 0, 2, 3)
+    ordered_mn0 = order_external_body_issues(validated, (0, 1, 2))
+    assert tuple(item['code'] for item in ordered_mn0) == (
+        'BodyTypeMismatch', 'BodyUniqueMatchFailure', 'BodyUniqueMatchFailure',
+    )
+    assert tuple(mapping_field := item['source']['field'] for item in ordered_mn0) == (
+        '/associations/0', '/shapes/4', '/associations/0/tap',
+    )
+
+
+@pytest.mark.parametrize('bad_checks', [
+    FrozenMap({'comparator': _sample_source('/c')}),
+    _base_checks(unexpected=1),
+    _base_checks(external_body_issues=FrozenMap({'schema_version': 2, 'items': (_sample_item(),)})),
+    _base_checks(external_body_issues=FrozenMap({'schema_version': True, 'items': (_sample_item(),)})),
+    _base_checks(external_body_issues=FrozenMap({'schema_version': 1, 'items': ()})),
+    _base_checks(external_body_issues=FrozenMap({'schema_version': 1, 'items': (_sample_item(ordinal=1),)})),
+    _base_checks(external_body_issues=FrozenMap({
+        'schema_version': 1,
+        'items': (_sample_item(check='unknown_check'),),
+    })),
+    _base_checks(external_body_issues=FrozenMap({
+        'schema_version': 1,
+        'items': (_sample_item(code='BodyTypeMismatch'),),
+    })),
+    _base_checks(external_body_issues=FrozenMap({
+        'schema_version': 1,
+        'items': (_sample_item(object_ids=()),),
+    })),
+    _base_checks(external_body_issues=FrozenMap({
+        'schema_version': 1,
+        'items': (_sample_item(device_ids=('MN0',), association_indices=()),),
+    })),
+    _base_checks(external_body_issues=FrozenMap({
+        'schema_version': 1,
+        'items': (_sample_item(
+            check='external_rail_claim',
+            code='BodyTargetRailMismatch',
+            device_ids=(),
+            association_indices=(),
+            path_objects=('b' * 64, 'BN.ext', 'TN.ext', 'MN.ext', 'c' * 64),
+        ),),
+    })),
+    _base_checks(external_body_issues=FrozenMap({
+        'schema_version': 1,
+        'items': (_sample_item(0, cause_ordinals=(0,)),),
+    })),
+    _base_checks(external_body_issues=FrozenMap({
+        'schema_version': 1,
+        'items': (
+            _sample_item(0, cause_ordinals=(1,)),
+            _sample_item(1, cause_ordinals=(0,)),
+        ),
+    })),
+    _base_checks(external_body_issues=FrozenMap({
+        'schema_version': 1,
+        'items': (
+            _sample_item(0, tap_id='TN.ext', device_ids=('MN0',), association_indices=(0,), cause_ordinals=(1,)),
+            _sample_item(1, tap_id='TP.ext', object_ids=('TP.ext',), device_ids=('MP0',), association_indices=(1,)),
+        ),
+    })),
+])
+def test_invalid_external_body_issues_rejected_at_structure_and_snapshot_boundary(bad_checks):
+    with pytest.raises(SnapshotDiagnosticError):
+        validate_external_body_issues_structure(bad_checks, require_base_keys=True)
+    if 'external_body_issues' in bad_checks:
+        full_binding = FrozenMap({
+            'sources': FrozenMap({}),
+            'normalized_caches': FrozenMap({}),
+            'evidence': (),
+            'value_digest': '2' * 64,
+            'capability': 'baseline',
+        })
+        full_state = FrozenMap({
+            k: FrozenMap({}) for k in (
+                'current', 'semantic_assurance', 'geometry', 'coordinates', 'layers', 'occupancy',
+                'connectivity', 'annotation', 'terminals', 'channels', 'body', 'body_sources',
+            )
+        } | {'checks': bad_checks})
+        with pytest.raises(SnapshotDiagnosticError):
+            BaselineSnapshot(
+                'run-bad',
+                ContentRef('checkpoint', 'run-bad', '1' * 64),
+                full_binding,
+                full_state,
+            )
+
+
+def test_r1_mixed_local_and_external_failures_never_skip_local_checks(shared_local):
+    root, local, files = shared_local
+
+    # 1. Partial M1 query (45.05 nm) + external wrong tap layer -> local /associations/0/local_rail blocks.
+    site_partial_type = _restore_site(root, files)
+    change_body(
+        site_partial_type,
+        lambda doc: next(s for s in doc['shapes'] if s['id'] == 'TN.ext').__setitem__('layer', 'BTAP_P'),
+    )
+    rewrite_net_response(site_partial_type, 'n_lo', [
+        ('toy_li', (28, 30, 34, 55)),
+        ('toy_m1', (0, 48, Fraction(901, 20), 58)),
+    ])
+    audit_pt, draft_pt = _evaluate_site_with_local(site_partial_type, local)
+    assert not audit_pt.local_verified
+    assert audit_pt.external_issues == ()
+    assert [(i.code, i.source.field) for i in audit_pt.blocking_issues] == [
+        ('BodyTargetRailMismatch', '/associations/0/local_rail'),
+    ]
+    assert [(i.code, i.source.field) for i in draft_pt.issues] == [
+        ('BodyUniqueMatchFailure', '/shapes/4'),
+        ('BodyTypeMismatch', '/associations/0'),
+        ('BodyTargetRailMismatch', '/associations/0/local_rail'),
+    ]
+
+    # 2. MN0 wrong semantic rail claim + MP0 local_rail pointing to LI -> MP0 local type blocks, M1 checks marked blocked.
+    site_claim_li = _restore_site(root, files)
+
+    def _edit_claim_li(doc):
+        doc['associations'][0]['expected_semantic_rail'] = 'VDD'
+        doc['local_bindings'].append({'id': 'LN', 'layer': 'LI', 'bbox': [28, 30, 34, 55]})
+        doc['associations'][1]['local_rail'] = 'LN'
+
+    change_body(site_claim_li, _edit_claim_li)
+    audit_cl, _ = _evaluate_site_with_local(site_claim_li, local)
+    assert not audit_cl.local_verified
+    assert audit_cl.external_issues == ()
+    assert [(i.code, i.source.field) for i in audit_cl.blocking_issues] == [
+        ('BodyTypeMismatch', '/associations/1'),
+    ]
+    mp0_rail_checks = [
+        c for c in audit_cl.local_checks
+        if c.check in ('local_rail_physical_target', 'local_rail_query_match')
+        and c.source.field == '/associations/1/local_rail'
+    ]
+    assert len(mp0_rail_checks) == 2
+    assert all(c.status == 'blocked' and not c.applicable for c in mp0_rail_checks)
+
+    # 3. Absent M1 observation control -> local facts verified, no fabricated mismatch, MN0.B stays unknown.
+    site_absent = _restore_site(root, files)
+    rewrite_net_response(site_absent, 'n_lo', [('toy_li', (28, 30, 34, 55))])
+    audit_abs, draft_abs = _evaluate_site_with_local(site_absent, local)
+    assert audit_abs.local_verified and audit_abs.blocking_issues == () and audit_abs.external_issues == ()
+    rels = relation_map(draft_abs)
+    assert rels['MN0', 'B'].status == 'unknown' and rels['MN0', 'B'].observed_net_ids == ()
+    assert rels['MP0', 'B'].status == 'equal'
+
+
+def test_r2_r3_local_active_opposite_overlap_orphan_and_five_external_cases(shared_local):
+    from shutil import copyfile
+
+    root, local, files = shared_local
+
+    # External opposite-type body overlap remains a blocking pre-sealing error.
+    site_overlap = _restore_site(root, files)
+    change_body(
+        site_overlap,
+        lambda doc: doc['shapes'].append({'id': 'BP.overlap', 'layer': 'BODY_P', 'bbox': [-20, 0, 0, 20]}),
+    )
+    audit_ov, _ = _evaluate_site_with_local(site_overlap, local)
+    assert not audit_ov.local_verified and audit_ov.external_issues == ()
+    assert audit_ov.blocking_issues[0].code == 'BodyOppositeTypeOverlap'
+    assert audit_ov.blocking_issues[0].source.field == '/shapes'
+
+    # Unreferenced orphan tap verifies all local facts, preserves MN0.B/MP0.B, and records device-free /shapes/6 issue.
+    site_orphan = _restore_site(root, files)
+    change_body(
+        site_orphan,
+        lambda doc: doc['shapes'].append({'id': 'orphan', 'layer': 'BTAP_N', 'bbox': [-18, 92, -16, 94]}),
+    )
+    audit_orph, draft_orph = _evaluate_site_with_local(site_orphan, local)
+    assert audit_orph.local_verified and audit_orph.blocking_issues == ()
+    assert len(audit_orph.external_issues) == 1
+    orph_entry = audit_orph.external_issues[0]
+    assert orph_entry['check'] == 'external_tap_unique_match'
+    assert orph_entry['code'] == 'BodyUniqueMatchFailure'
+    assert orph_entry['source']['field'] == '/shapes/6'
+    assert orph_entry['object_ids'] == ('orphan',)
+    assert orph_entry['device_ids'] == () and orph_entry['association_indices'] == ()
+    rels_orph = relation_map(draft_orph)
+    assert rels_orph['MN0', 'B'].status == 'equal' and rels_orph['MP0', 'B'].status == 'equal'
+
+    # Verify all five deferrable external fixtures retain complete diagnostics, causal links, and independent MP0/D/G/S facts.
+    expected_primary = {
+        'body_wrong_type': ('BodyTypeMismatch', '/associations/0', 2),
+        'body_disconnected': ('BodyContinuationMismatch', '/associations/0', 1),
+        'body_ambiguous': ('BodyUniqueMatchFailure', '/shapes/4', 3),
+        'body_enclosure': ('BodyTapEnclosureFailure', '/shapes/4', 1),
+        'body_wrong_rail': ('BodyTargetRailMismatch', '/associations/0/expected_semantic_rail', 1),
+    }
+    for case_name, (exp_code, exp_field, exp_count) in expected_primary.items():
+        site_case = _restore_site(root, files)
+        copyfile(FIXTURE / 'failures' / case_name / 'body/context.json', site_case / 'body/context.json')
+        rebind(site_case)
+        audit_case, draft_case = _evaluate_site_with_local(site_case, local)
+        assert audit_case.local_verified and audit_case.blocking_issues == ()
+        assert len(audit_case.external_issues) == exp_count
+        ordered = order_external_body_issues(audit_case.external_issues)
+        assert (ordered[0]['code'], ordered[0]['source']['field']) == (exp_code, exp_field)
+        rels = relation_map(draft_case)
+        assert all(rels[dev, role].support_status == 'established' for dev in ('MN0', 'MP0') for role in ('D', 'G', 'S'))
+        assert rels['MP0', 'B'].status == 'equal' and [n.name for n in rels['MP0', 'B'].observed_net_ids] == ['VDD']
+        mn0_path = rels['MN0', 'B'].context_path
+        assert mn0_path is not None
+        if case_name == 'body_wrong_type':
+            for uncomputed in ('body_edge_length_nm', 'rail_edge_length_nm',
+                               'tap_body_enclosure_nm', 'tap_rail_enclosure_nm'):
+                assert mn0_path[uncomputed] is None
+            assert ordered[1]['source']['field'] == '/shapes/4'
+        elif case_name == 'body_disconnected':
+            assert mn0_path['body_edge_length_nm'] == 0 and mn0_path['rail_edge_length_nm'] > 0
+            assert mn0_path['tap_body_enclosure_nm'] is not None and mn0_path['tap_rail_enclosure_nm'] is not None
+        elif case_name == 'body_ambiguous':
+            tap_row = next(row for row in audit_case.body['tap_audits'] if row['tap_id'] == 'TN.ext')
+            assert len(set(tap_row['body_candidates'])) == 2
+
+
+def test_w016_unselected_body_context_preserves_readonly_unknown_path(tmp_path):
+    materialize(tmp_path)
+    result = analyze_cell(AnalysisRequest(tmp_path / 'analysis.json'))
+    assert result.request_status == 'completed'
+    assert result.external_body.status == 'not_selected'
+    assert all(
+        term.comparison == 'indeterminate' and term.observed_net_ids == ()
+        for term in result.local.facets.terminals.value
+        if term.expected.role == 'B'
+    )
+
+
+def test_freeze_rule_audit_false_success_guard_retains_verbatim_rows_and_appends_inconsistency():
+    from layauto_v2.constraints.drc_context import CheckedVersion
+    from layauto_v2.constraints.result import RuleIssue
+
+    rules_doc = read_inputs(FIXTURE / 'site_config.yaml').value['tech']['rules']
+    catalog = RuleCatalog.from_owner(rules_doc, SourceRef('tech/rules.yaml', 'd' * 64))
+    binding = AuditBinding(
+        ContentRef('sealed_context', 'run-1', '1' * 64),
+        ContentRef('target_intent', 'run-1', '2' * 64),
+        ContentRef('state_head', 'run-1', '3' * 64),
+        ContentRef('snapshot', 'run-1', '4' * 64),
+    )
+    version = CheckedVersion(
+        binding.context_ref,
+        ContentRef('checkpoint', 'run-1', '5' * 64),
+        ContentRef('tool_run', 'run-1', '6' * 64),
+        binding.head_ref,
+        binding.snapshot_ref,
+        ContentRef('checkpoint', 'run-1', '5' * 64),
+        0,
+    )
+    ext_issue = _sample_item(
+        0,
+        check='external_rail_claim',
+        code='BodyTargetRailMismatch',
+        field='/associations/0/expected_semantic_rail',
+        object_ids=('b' * 64, 'BN.ext', 'TN.ext', 'MN.ext', 'c' * 64),
+        path_objects=('b' * 64, 'BN.ext', 'TN.ext', 'MN.ext', 'c' * 64),
+    )
+
+    # 1. All-pass report injected against snapshot with external_rail_claim:
+    all_pass = RuleReport(
+        version,
+        catalog,
+        tuple(RuleCheck(rule, 'pass') for rule in catalog.rules),
+    )
+    audit_pass = freeze_rule_audit(binding, all_pass, external_body_issues=(ext_issue,))
+    assert all(row['status'] == 'pass' for row in audit_pass.checks)
+    assert [issue.code for issue in audit_pass.issues] == [
+        'BodyTargetRailMismatch',
+        'InconsistentExternalBodyAudit',
+    ]
+    assert audit_pass.issues[0].sources[0].field == '/associations/0/expected_semantic_rail'
+    assert audit_pass.issues[1].sources[0].field == '/checks/external_body_issues'
+
+    # 2. Report with independent PredicateExecutionError missing corresponding T04 violation observation:
+    exec_err = RuleIssue('PredicateExecutionError', 'simulated T04 crash', catalog.rules[3].source)
+    checks_with_err = tuple(
+        RuleCheck(
+            rule,
+            'indeterminate' if rule.id == 'T04.body' else 'pass',
+            issue=exec_err if rule.id == 'T04.body' else None,
+            policy_action='indeterminate_then_reject' if rule.id == 'T04.body' else None,
+        )
+        for rule in catalog.rules
+    )
+    audit_err = freeze_rule_audit(binding, RuleReport(version, catalog, checks_with_err), external_body_issues=(ext_issue,))
+    assert [row['status'] for row in audit_err.checks if row['id'] == 'T04.body'] == ['indeterminate']
+    assert [issue.code for issue in audit_err.issues] == [
+        'PredicateExecutionError',
+        'BodyTargetRailMismatch',
+        'InconsistentExternalBodyAudit',
+    ]

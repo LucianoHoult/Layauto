@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import InitVar, dataclass, field
-from typing import TYPE_CHECKING, Literal, TypeAlias, Union
+from typing import TYPE_CHECKING, Literal, TypeAlias, Union, cast
 
 from .codec import FrozenMap, digest, freeze_map
 from .evidence import EvidenceRecord, SourceFile, SourceRef
@@ -670,6 +670,190 @@ class Stage2Request:
         return 'initialize' if self.expected_state_head is None else 'seal_context'
 
 
+EXTERNAL_BODY_ISSUES_VERSION = 1
+EXTERNAL_BODY_CHECKS = frozenset((
+    'external_tap_unique_match',
+    'external_tap_enclosure',
+    'external_object_type',
+    'external_boundary_continuation',
+    'external_continuation_unique_match',
+    'external_association_tap_match',
+    'external_rail_claim',
+))
+EXTERNAL_CHECK_CODES: dict[str, str] = {
+    'external_tap_unique_match': 'BodyUniqueMatchFailure',
+    'external_tap_enclosure': 'BodyTapEnclosureFailure',
+    'external_object_type': 'BodyTypeMismatch',
+    'external_boundary_continuation': 'BodyContinuationMismatch',
+    'external_continuation_unique_match': 'BodyUniqueMatchFailure',
+    'external_association_tap_match': 'BodyUniqueMatchFailure',
+    'external_rail_claim': 'BodyTargetRailMismatch',
+}
+EXTERNAL_ISSUE_FIELDS = frozenset((
+    'ordinal', 'check', 'category', 'code', 'message', 'source',
+    'object_ids', 'device_ids', 'association_indices', 'tap_id',
+    'path_objects', 'cause_ordinals',
+))
+_BASE_CHECK_KEYS = frozenset(('comparator', 'frame_rule', 'lifecycle_operator'))
+_SOURCE_REF_KEYS = frozenset(('uri', 'sha256', 'field', 'line', 'column', 'byte_offset', 'record_index'))
+
+
+class SnapshotDiagnosticError(ValueError):
+    """Raised when frozen external body diagnostics fail structural or capture completeness checks."""
+
+
+def _validate_external_issue_source(source: object) -> SourceRef:
+    if type(source) is not FrozenMap or set(source) != _SOURCE_REF_KEYS:
+        raise SnapshotDiagnosticError('external body issue requires a complete SourceRef map')
+    uri, sha256, field_ptr = source['uri'], source['sha256'], source['field']
+    if type(uri) is not str or not uri:
+        raise SnapshotDiagnosticError('external body issue source requires native URI')
+    if type(sha256) is not str or re.fullmatch('[0-9a-f]{64}', sha256) is None:
+        raise SnapshotDiagnosticError('external body issue source requires captured SHA-256')
+    if type(field_ptr) is not str or not field_ptr.startswith('/'):
+        raise SnapshotDiagnosticError('external body issue source requires a JSON pointer field')
+    positions: list[int | None] = []
+    for pos_key in ('line', 'column', 'byte_offset', 'record_index'):
+        pos_val = source[pos_key]
+        if pos_val is not None and (type(pos_val) is not int or pos_val < 0):
+            raise SnapshotDiagnosticError(f'invalid external body issue source {pos_key}')
+        positions.append(pos_val)
+    return SourceRef(uri, sha256, field_ptr, positions[0], positions[1], positions[2], positions[3])
+
+
+def validate_external_body_issues_structure(checks: object, *, require_base_keys: bool = False) -> tuple[FrozenMap, ...]:
+    """Validate optional version-1 checks.external_body_issues without inferring capture completeness."""
+    if type(checks) is not FrozenMap:
+        raise SnapshotDiagnosticError('snapshot checks requires a FrozenMap')
+    keys = set(checks)
+    if require_base_keys and keys not in (_BASE_CHECK_KEYS, _BASE_CHECK_KEYS | {'external_body_issues'}):
+        raise SnapshotDiagnosticError('snapshot checks has missing or unexpected keys')
+    if 'external_body_issues' not in checks:
+        return ()
+    block = checks['external_body_issues']
+    if type(block) is not FrozenMap or set(block) != {'schema_version', 'items'}:
+        raise SnapshotDiagnosticError('checks.external_body_issues has invalid container fields')
+    if type(block['schema_version']) is not int or block['schema_version'] != EXTERNAL_BODY_ISSUES_VERSION:
+        raise SnapshotDiagnosticError('unsupported checks.external_body_issues schema_version')
+    items = block['items']
+    if type(items) is not tuple or not items:
+        raise SnapshotDiagnosticError('checks.external_body_issues requires a nonempty tuple of items')
+    n = len(items)
+    entries: list[FrozenMap] = []
+    for idx, entry in enumerate(items):
+        if type(entry) is not FrozenMap or set(entry) != EXTERNAL_ISSUE_FIELDS:
+            raise SnapshotDiagnosticError('external body issue entry has missing or unknown fields')
+        if type(entry['ordinal']) is not int or entry['ordinal'] != idx:
+            raise SnapshotDiagnosticError('external body issue ordinals must be contiguous evaluation indices')
+        check = entry['check']
+        if type(check) is not str or check not in EXTERNAL_BODY_CHECKS:
+            raise SnapshotDiagnosticError('unknown external body issue check category')
+        if type(entry['category']) is not str or entry['category'] != 'binding':
+            raise SnapshotDiagnosticError('external body issue category must be binding')
+        if type(entry['code']) is not str or entry['code'] != EXTERNAL_CHECK_CODES[check]:
+            raise SnapshotDiagnosticError('external body issue code disagrees with its producer check')
+        if type(entry['message']) is not str or not entry['message']:
+            raise SnapshotDiagnosticError('external body issue message must be nonempty text')
+        _validate_external_issue_source(entry['source'])
+        object_ids = entry['object_ids']
+        if (type(object_ids) is not tuple or not object_ids
+                or any(type(obj) is not str or not obj for obj in object_ids)
+                or len(set(object_ids)) != len(object_ids)):
+            raise SnapshotDiagnosticError('external body issue requires unique nonempty object_ids')
+        device_ids = entry['device_ids']
+        if (type(device_ids) is not tuple
+                or any(type(dev) is not str or not dev for dev in device_ids)
+                or len(set(device_ids)) != len(device_ids)):
+            raise SnapshotDiagnosticError('external body issue device_ids must be unique strings')
+        assoc_indices = entry['association_indices']
+        if (type(assoc_indices) is not tuple
+                or any(type(i) is not int or i < 0 for i in assoc_indices)
+                or len(set(assoc_indices)) != len(assoc_indices)
+                or len(assoc_indices) != len(device_ids)):
+            raise SnapshotDiagnosticError('external body issue association_indices must align with device_ids')
+        tap_id = entry['tap_id']
+        if tap_id is not None and (type(tap_id) is not str or not tap_id):
+            raise SnapshotDiagnosticError('external body issue tap_id must be None or nonempty string')
+        path_objects = entry['path_objects']
+        if path_objects is not None and (
+                type(path_objects) is not tuple or len(path_objects) != 5
+                or any(type(obj) is not str or not obj for obj in path_objects)):
+            raise SnapshotDiagnosticError('external body issue path_objects must be None or five path object IDs')
+        if check in ('external_tap_unique_match', 'external_tap_enclosure'):
+            if tap_id is None or object_ids[0] != tap_id or path_objects is not None:
+                raise SnapshotDiagnosticError('external tap issue must identify its tap object')
+        else:
+            if len(device_ids) != 1 or path_objects is None or tap_id is None:
+                raise SnapshotDiagnosticError('association-scoped external issue requires one device and path_objects')
+        causes = entry['cause_ordinals']
+        if (type(causes) is not tuple
+                or any(type(c) is not int or c < 0 or c >= n or c == idx for c in causes)
+                or len(set(causes)) != len(causes)):
+            raise SnapshotDiagnosticError('external body issue cause_ordinals must reference distinct in-range entries')
+        entries.append(entry)
+
+    # Verify causal links point to related objects/associations in this capture and form a DAG.
+    visit_state = [0] * n
+
+    def visit(node: int) -> None:
+        visit_state[node] = 1
+        current = entries[node]
+        current_assocs = set(cast(tuple[int, ...], current['association_indices']))
+        for target in cast(tuple[int, ...], current['cause_ordinals']):
+            if visit_state[target] == 1:
+                raise SnapshotDiagnosticError('external body issue cause_ordinals contain a cycle')
+            cause_entry = entries[target]
+            related = (
+                (current['tap_id'] is not None and current['tap_id'] == cause_entry['tap_id'])
+                or bool(current_assocs & set(cast(tuple[int, ...], cause_entry['association_indices'])))
+            )
+            if not related:
+                raise SnapshotDiagnosticError('external body issue cause_ordinals must reference related capture objects')
+            if visit_state[target] == 0:
+                visit(target)
+        visit_state[node] = 2
+
+    for index in range(n):
+        if visit_state[index] == 0:
+            visit(index)
+    return tuple(entries)
+
+
+def order_external_body_issues(items: tuple[FrozenMap, ...],
+                               selected_ordinals: tuple[int, ...] | None = None) -> tuple[FrozenMap, ...]:
+    """Place direct causes before derived consequences while preserving unrelated evaluation order."""
+    import heapq
+
+    if not items:
+        return ()
+    selected = set(range(len(items))) if selected_ordinals is None else set(selected_ordinals)
+    if not selected:
+        return ()
+    dependents: dict[int, list[int]] = {idx: [] for idx in selected}
+    in_degree: dict[int, int] = {}
+    for idx in selected:
+        raw_causes = items[idx]['cause_ordinals']
+        if type(raw_causes) is not tuple or any(type(c) is not int for c in raw_causes):
+            raise SnapshotDiagnosticError('external body issue cause_ordinals must be an integer tuple')
+        causes = [c for c in cast(tuple[int, ...], raw_causes) if c in selected]
+        in_degree[idx] = len(causes)
+        for cause in causes:
+            dependents[cause].append(idx)
+    ready = [idx for idx, deg in in_degree.items() if deg == 0]
+    heapq.heapify(ready)
+    ordered: list[FrozenMap] = []
+    while ready:
+        current = heapq.heappop(ready)
+        ordered.append(items[current])
+        for dep in dependents[current]:
+            in_degree[dep] -= 1
+            if in_degree[dep] == 0:
+                heapq.heappush(ready, dep)
+    if len(ordered) != len(selected):
+        raise SnapshotDiagnosticError('external body issue cause_ordinals contain a cycle')
+    return tuple(ordered)
+
+
 @dataclass(frozen=True, slots=True)
 class BaselineSnapshot:
     run_id: str
@@ -692,6 +876,8 @@ class BaselineSnapshot:
                 'current', 'semantic_assurance', 'geometry', 'coordinates', 'layers', 'occupancy',
                 'connectivity', 'annotation', 'terminals', 'channels', 'body', 'body_sources', 'checks'}:
             raise ValueError('incomplete baseline state')
+        if type(self.state['checks']) is FrozenMap and 'external_body_issues' in self.state['checks']:
+            validate_external_body_issues_structure(self.state['checks'])
 
 
 @dataclass(frozen=True, slots=True)
