@@ -3,6 +3,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 from fractions import Fraction
+import sys
 from threading import Barrier
 
 import pytest
@@ -75,7 +76,7 @@ def published(tmp_path_factory):
     pb = InitializationTransaction.prepare(repo, br, b, cb)
     del ca, cb
     conflict('BindingConflict', other.initialize, ar2, pa)
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError if sys.version_info >= (3, 13) else ValueError, match='_issuer'):
         replace(pa, target=pb.target)
     assert repo.snapshot() == start
     faults.add('initialize.before_switch')

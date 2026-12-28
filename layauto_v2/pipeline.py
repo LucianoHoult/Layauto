@@ -44,8 +44,8 @@ def _drive(parser: InputParser, capture: FixtureCapture) -> ParseResult:
         try:
             request = parser.requests.send(response)
         except StopIteration as done:
-            result = done.value
-            return result
+            completed: ParseResult = done.value
+            return completed
 
 
 def _binding_failure(request: RunRequest, tool: ToolRunResult,

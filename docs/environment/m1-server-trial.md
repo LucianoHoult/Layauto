@@ -6,16 +6,18 @@
 
 产品来源是 `32e1e8c5415e6058acc65a9c98322b22399c555a`；整合验收记录后的 `367ca0b42d356a2c9d16c0bcd4829c792688d029` 与它的产品、测试和打包配置相同。试用分支为 `codex/m1-server-trial`，包含本说明和只读调用示例。每次交付给服务器时固定并记录完整 commit。可从 GitHub 下载该 commit 的源码 ZIP 并复制到内网，解压后进入含 `pyproject.toml` 的根目录。保留 `docs/` 和 `tests/`，样本命令会读取其中的文件。Git checkout 用 `git rev-parse HEAD` 记版本，ZIP 用下载链接中的完整 SHA 记版本。
 
-在 Linux 上选择 Python 3.10 或 3.12，以下以 3.12 为例。在允许安装依赖的环境运行：
+在 Linux 上主推 **Python 3.13**，同时保留 **Python 3.10** 兼容底线；以下以 Python 3.13 为例。在允许安装依赖的环境运行：
 
 ```sh
-python3.12 -m venv .venv
+python3.13 -m venv .venv
 . .venv/bin/activate
 python -m pip install '.[gds,drc,test]'
 python -m pip check
 ```
 
-离线服务器可在相同 Python 小版本、操作系统、CPU 架构和兼容 glibc 的联网机器上，从同一份源码将项目和依赖构建到新的空目录。例如运行 `python -m pip wheel -w wheelhouse '.[gds,drc,test]'`，把 `wheelhouse/` 与同一 SHA 的源码一起传入。在目标 venv 执行 `python -m pip install --no-index --find-links=wheelhouse 'layauto[gds,drc,test]==0.2.0'` 及 `python -m pip check`。wheel 文件名中的包版本不足以区分不同 Git 提交，保留该批次的 SHA。
+**无编译/离线极简运行边界（方案 2A）。** [W037](../tasks/W037-py313-primary.md) 已在 `env -i` 隔离环境下验证：仅依赖 **Python 3.13 标准库 + 纯 Python 版 `PyYAML` 源码目录**（无 `_yaml` C 扩展、不安装 `numpy`/`matplotlib`/`gdstk`/`klayout`），即可全量导入 `layauto_v2/` 全部活跃模块并运行 `read_inputs`、`analyze_cell`（含/不含外部 body）及 W031 正常 `no_change` Stage 1→6 闭环。面向隔离服务器上传的完整纯明文 Release 目录组装脚本与空白配置模板归 [W039](../tasks/W039-m1-trial-release.md)；本项验证不替代隔离服务器真实 OS/glibc/PDK 实测。
+
+离线服务器如需完整测试依赖，可在相同 Python 小版本、操作系统、CPU 架构和兼容 glibc 的联网机器上，从同一份源码将项目和依赖构建到新的空目录。例如运行 `python -m pip wheel -w wheelhouse '.[gds,drc,test]'`，把 `wheelhouse/` 与同一 SHA 的源码一起传入。在目标 venv 执行 `python -m pip install --no-index --find-links=wheelhouse 'layauto[gds,drc,test]==0.2.0'` 及 `python -m pip check`。wheel 文件名中的包版本不足以区分不同 Git 提交，保留该批次的 SHA。
 
 ```sh
 out=$(mktemp -d)
@@ -46,4 +48,4 @@ python -B docs/environment/m1_server_input.py cell /path/to/analysis.json
 
 反馈一条可重跑的现象即可：完整 commit、系统/CPU 与 Python 版本、所用入口及命令、输入类型及是否有外部 body、预期、实测状态、首个错误和文件/字段位置。环境问题可附 `pip check` 和相关包版本；有最小脱敏片段时附上。受限的版图、网表、PDK 与完整日志可留在内网，用现场编号和摘要关联。
 
-确认属于 M1 的问题后，在 `codex/m1-server-trial` 上分项复现、修复、定向回归，发布新的固定 SHA 回现场复测。PM 将通过复验的通用修复以 PR 合入 `main`，再将该 `main` 合入 `codex/m2-first-shrink`，让 M2 尽早带上同一修复。站点专有的工艺值或路径放在相应的本站配置中。接口冲突用同一个现场反例检查 M1 的无修改路径，并检查 M2 的缩减路径。M2 达到自己的验收条件后再向 `main` 提 PR。阶段或里程碑在实际集成版跑双版本全量，各次小修验证新增及受影响范围。
+确认属于 M1 的问题后，在 `codex/m1-server-trial` 上分项复现、修复、定向回归，发布新的固定 SHA 回现场复测。PM 将通过复验的通用修复以 PR 合入 `main`，再将该 `main` 合入 `codex/m2-first-shrink`，让 M2 尽早带上同一修复。站点专有的工艺值或路径放在相应的本站配置中。接口冲突用同一个现场反例检查 M1 的无修改路径，并检查 M2 的缩减路径。M2 达到自己的验收条件后再向 `main` 提 PR。阶段或里程碑在实际集成版跑双版本全量（Python 3.13 主版本 + Python 3.10 兼容底线），各次小修验证新增及受影响范围。

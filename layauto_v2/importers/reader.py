@@ -1,6 +1,7 @@
 """Read and bind the supported synthetic input subset, without a pipeline."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 from pathlib import Path
@@ -23,13 +24,22 @@ _CAPABILITIES = ('instance_xref', 'net_xref', 'device_regions', 'net_regions')
 
 def _resolve(path: Path) -> Path:
     try:
-        return path.resolve()
+        resolved = path.resolve(strict=False)
+        try:
+            resolved.resolve(strict=True)
+        except OSError as exc:
+            # Python 3.13+ Path.resolve(strict=False) stops silently on symlink
+            # loops; strict=True raises ELOOP while missing/inaccessible paths
+            # still fall through to acquisition/probe.
+            if exc.errno == errno.ELOOP:
+                raise
+        return resolved
     except RuntimeError as exc:
-        # Python 3.10/3.12 pathlib uses RuntimeError for a filesystem symlink loop.
+        # Python 3.10-3.12 pathlib uses RuntimeError for a filesystem symlink loop.
         # Preserve unrelated unexpected exceptions, including injected failures.
         if not str(exc).startswith('Symlink loop from '):
             raise
-        raise OSError(str(exc)) from exc
+        raise OSError(errno.ELOOP, str(exc)) from exc
 
 
 class _Files:
@@ -398,5 +408,5 @@ def read_inputs(site_path: Path, *, tool_run_id: str | None = None) -> ParseResu
         try:
             request = parser.requests.send(response)
         except StopIteration as done:
-            result = done.value
-            return result
+            completed: ParseResult = done.value
+            return completed

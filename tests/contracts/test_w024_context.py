@@ -2,6 +2,7 @@
 import gc
 import json
 import struct
+import sys
 import weakref
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
@@ -167,7 +168,7 @@ def test_reuse_crossed_missing_and_immutable_refs(published):
                             catalog=ctx['normal'].catalog, physical=ctx['normal'].physical)
     with pytest.raises(TypeError, match='published ConstraintContext'):
         check_m1_spacing(mixed)
-    with pytest.raises(ValueError, match='_issuer'):
+    with pytest.raises(TypeError if sys.version_info >= (3, 13) else ValueError, match='_issuer'):
         replace(ctx['normal'], snapshot=ctx['c14'].snapshot)
     with pytest.raises(TypeError):
         ctx['normal'].catalog.mandatory_policy['scope'] = 'empty'

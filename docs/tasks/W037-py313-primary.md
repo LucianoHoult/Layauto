@@ -31,11 +31,39 @@
 
 ## 方案与决定（执行准备，PM 接收）
 
-- 待执行阶段填写。
+- **基线核对**：按用户指令基于 `main@9532cb0e6fe6ab7be1eafe8335d3cceecbc38537` 建立分支 `codex/w037-py313-primary`。经 `git diff 814a1fd..9532cb0 --stat` 核实，两者 `layauto_v2/`、`tests/` 与 `pyproject.toml` 源码树完全一致（`9532cb0` 仅比 `814a1fd` 多合入 PR #111 的 W037–W039 规划与采样文档）。
+- **发现的三处兼容性差异与最小可逆修复方案**：
+  1. **`mypy==2.5.0` 严格检查 `[no-any-return]`（Python 3.13.18 与 3.10.22 均复现）**：`layauto_v2/importers/reader.py:402`（`read_inputs`）与 `layauto_v2/pipeline.py:48`（`_drive`）在第二个 `except StopIteration` 分支中复用未重新标注的 `result = done.value`。改为局部显式标注 `completed: ParseResult = done.value; return completed`（纯静态类型标注，零运行期语义变化）。
+  2. **Python 3.13 `Path.resolve(strict=False)` 符号链接循环行为变更**：Python 3.13 中 `Path.resolve(strict=False)` 遇到循环符号链接不再抛出 `RuntimeError('Symlink loop from ...')`，而是静默返回未展开路径，导致 `tests/contracts/test_w005_inputs.py::test_symlink_loop_is_a_typed_input_error[site|tech]` 推迟到读取期报 `MissingInput` 而非 `InvalidInputPath`。在 `layauto_v2/importers/reader.py` 的 `_resolve()` 中保留 `path.resolve(strict=False)` 解析后追加 `resolved.resolve(strict=True)`，仅在 `exc.errno == errno.ELOOP` 时抛出，其余非循环 OS 错误（`ENOENT` / `ENOTDIR` / `EACCES`）仍回落交由 acquisition/probe 处理；同时保留 Python 3.10–3.12 的 `RuntimeError('Symlink loop from ...') -> OSError(errno.ELOOP, ...)` 转换且透传无关 `RuntimeError`。新增 [tests/unit/test_w037_py313_compat.py](../../tests/unit/test_w037_py313_compat.py)（9 项）覆盖循环变体、非循环路径与无关异常透传。
+  3. **Python 3.13 `dataclasses.replace()` 异常类型变更（`ValueError` → `TypeError`）**：CPython 3.13 对 `init=False` 字段与缺失 `InitVar` 的 `replace()` 改为抛出 `TypeError`（产品代码本身仍严格拒绝非法 `replace()`）。在受影响的 4 处合同测试断言（`tests/contracts/test_w022_layer_checks.py:108`、`test_w023_publication.py:79`、`test_w024_context.py:170`、`test_w027_boundaries.py:74`）按解释器版本精确断言 `TypeError if sys.version_info >= (3, 13) else ValueError` 并附 `match='init=False'` / `match='_issuer'` 约束，防止误捕无关异常。
+- **选项 A 元数据与文档落点**：`pyproject.toml` 保留 `requires-python = ">=3.10"` 与 `mypy` `strict = true` / `python_version = "3.10"`，补充 `Programming Language :: Python :: 3` / `3.10` / `3.13` classifiers；同步更新 `docs/environment/local-setup.md`、`docs/environment/m1-server-trial.md` 与 `docs/collaboration/rules.md` 的主/底线解释器清单及方案 2A 边界说明。不修改 `docs/current-work.md`、W035/W036、W038、W039 或任何业务物理语义。
 
 ## 执行结果（执行）
 
-- 当前状态：未执行。
+- **当前状态**：执行完成（A1–A3 全部通过），交独立 reviewer 复核（A4）。
+- **受测版本与源码身份**：
+  - 分支：`codex/w037-py313-primary`（基线 `main@9532cb0e6fe6ab7be1eafe8335d3cceecbc38537`）。
+  - 源码与修改校验清单：[source.sha256](W037/source.sha256)（392 个文件，覆盖全部 `layauto_v2/`、`tests/`、`pyproject.toml`、更新文档与 `probe_plan2a.py`）。
+  - 变更范围：产品源码 2 文件（`layauto_v2/importers/reader.py`、`layauto_v2/pipeline.py`）、测试 5 文件（4 处合同断言适配 + 新增 `tests/unit/test_w037_py313_compat.py`）、元数据与环境/协作文档 4 文件（`pyproject.toml`、`docs/environment/local-setup.md`、`docs/environment/m1-server-trial.md`、`docs/collaboration/rules.md`）及 `docs/tasks/W037/` 证据目录。
+- **A1　Python 3.13.18 全量回归与工程检查**（详见 [checks.log](W037/checks.log)、[environment.txt](W037/environment.txt)、[collection.tsv](W037/collection.tsv) 与原始分片日志归档 [py313-full-evidence.tar.gz](W037/py313-full-evidence.tar.gz)）：
+  - 纯净 Python 3.13.18 venv 安装 `.[gds,drc,test,dev]`，`pip check` 通过（零额外 runner 包）。
+  - 全量收集：Python 3.13.18 与 Python 3.10.22 收集结果逐字节一致，共 **2,297 项**（SHA-256 `c322e0f73b99908220421e3c8d1ff08ecf031c72514a1b6af33e214e70d09e5a`）= W031 阶段基线 2,263 项 + W034 净增 25 项（新增 27 项，原 `test_w023_publication.py` 2 项参数化用例重命名）+ W037 新增 9 项回归测试；零跳过、零缺失。
+  - 全量执行（受单条命令 600s 超时约束，按互斥节点分片 4 并发在纯 `.[gds,drc,test,dev]` 环境中完整执行并核验节点并集与 `collection.tsv` 严格相等）：**2,297 passed, 8 subtests passed**，退出码 0（150 份原始 2,288 项分片日志 + 9 项 W037 回归日志均已归档至 `py313-full-evidence.tar.gz`，SHA-256 `7f6fbbc5b0409cbef2d86bdae7c0d2f75f8d09103fb1299dd63497e85df5d653`）。
+  - `mypy`（`strict = true`, `python_version = "3.10"`）：`Success: no issues found in 142 source files`（退出码 0）。
+  - `python -m build` 与干净安装：产出 `layauto-0.2.0.tar.gz`（SHA-256 `c9fd25bc...`）与 `layauto-0.2.0-py3-none-any.whl`（SHA-256 `2e490926...`），wheel `METADATA` 确认含 `Requires-Python: >=3.10` 及 `3`/`3.10`/`3.13` classifiers；在全新 Python 3.13.18 venv 安装 wheel 后 `pip check`、隔离导入及 `W034/installed_smoke.py`（输出 `precontext_failure stage2 UnsupportedGeometryComparator reject`）全部通过。
+- **A2　方案 2A 纯 Python 3.13 + 明文 `yaml/` 隔离探针**（可复跑脚本 [probe_plan2a.py](W037/probe_plan2a.py)、摘要 [plan2a-summary.json](W037/plan2a-summary.json)、上游与明文清单 [pyyaml-6.0.5.sha256](W037/pyyaml-6.0.5.sha256)）：
+  - 在 `env -i <raw-python3.13.18> -IB` 下仅挂载官方 `pyyaml-6.0.5.tar.gz`（SHA-256 `0a4ff1cc504d5eb9d6b29df2b701379809d9a98a6d30c09a0ae135feb9b3b5f4`）中提取的 17 个纯 Python `yaml/*.py` + `LICENSE`。
+  - 确认 `_yaml`、`numpy`、`matplotlib`、`gdstk`、`klayout`、`plotly`、`pytest` 全程缺失且未加载，`yaml.__with_libyaml__ == False`。
+  - `layauto_v2/` 下全部 **162 个模块**（141 个活跃模块 + 21 个纯 docstring 占位模块）全部导入成功；`read_inputs`（`success`，31 源文件 / 9 记录）、`analyze_cell` 无外部 body（`completed` / `not_selected`）、`analyze_cell` 含外部 body（`completed` / `evaluated` / 2 条 body paths）、W031 正常 `no_change` Stage 1→6 闭环（`terminal` / `requires_review` / v0 / 空 ECO / 6 pass + 5 deferred / 两份报告均 `written`）全部通过，退出码 0，**`stderr` 为 0 字节**。
+- **A3　Python 3.10.22 兼容底线复核**：
+  - `mypy`（`strict = true`, `python_version = "3.10"`）：142 个源文件 0 问题。
+  - `python -m build` + 全新 Python 3.10.22 venv 安装 wheel + `pip check` + 隔离模式 `W034/installed_smoke.py` 通过。
+  - 受影响测试实跑：Wave 1（W005/W006/W007_inputs/W004_body/analysis/W034_unit/W037_compat）**530 passed, 8 subtests passed**；Wave 2（4 处修改的 W022/W023/W024/W027 `dataclasses.replace` 合同测试）**4 passed**；合计 **534 passed, 8 subtests passed**（退出码 0）。
+- **验证分工与证据复用说明（按 [verification-reuse](../collaboration/rules.md#verification-reuse)）**：
+  - **本次实跑**：Python 3.13.18 全量 2,297 项 + 8 subtests、`mypy`、`build`、干净 wheel 冒烟与 A2 方案 2A 隔离探针；Python 3.10.22 全量收集比对（2,297 项一致）、`mypy`、`build`、干净 wheel 冒烟及受影响 534 项 + 8 subtests；修复前 3 类基线失败日志均已归档。
+  - **按身份采信**：Python 3.10.22 未受本次 `_resolve`/typing/4 处测试修改影响的纯内存与 wire 编解码测试（W009–W014 等）参考 W031 集成矩阵 `3.10.22` 2,263 项历史记录，不冒充本轮已在 3.10.22 重跑全量。
+  - **未覆盖与限制**：未在 Python 3.10.22 重跑全量 2,297 项（合入 `main` 后的双解释器阶段全量归 PM 集成验收）；本轮运行于 Ubuntu 24.04 x86_64 glibc 2.39，不替代隔离生产服务器真实 OS/glibc/PDK/Calibre 实测。
+  - **补跑触发条件**：若后续改动 `layauto_v2/importers/reader.py`、`layauto_v2/pipeline.py`、`pyproject.toml`、任一依赖版本或合并产生冲突，需补跑受影响范围及双版本 `mypy`/构建/隔离探针；进入 `main` 集成或里程碑签收时在合并提交上执行 Python 3.13 + Python 3.10 双全量。
 
 ## Review 结论（reviewer）
 
