@@ -624,3 +624,291 @@ def test_cr3_freeze_rule_audit_verifies_t05_and_t04_measurements_sides_and_sourc
             'RuleViolation', 'BodyTargetRailMismatch', 'InconsistentExternalBodyAudit',
         ]
 
+
+def test_r2_02_freeze_rule_audit_verifies_exact_object_sources_against_snapshot_state():
+    from layauto_v2.constraints.drc_context import CheckedVersion
+    from layauto_v2.constraints.result import Observation
+    from layauto_v2.domain.geometry import source_value
+
+    rules_doc = read_inputs(FIXTURE / 'site_config.yaml').value['tech']['rules']
+    catalog = RuleCatalog.from_owner(rules_doc, SourceRef('tech/rules.yaml', 'd' * 64))
+    binding = AuditBinding(
+        ContentRef('sealed_context', 'run-r2', '1' * 64),
+        ContentRef('target_intent', 'run-r2', '2' * 64),
+        ContentRef('state_head', 'run-r2', '3' * 64),
+        ContentRef('snapshot', 'run-r2', '4' * 64),
+    )
+    version = CheckedVersion(
+        binding.context_ref,
+        ContentRef('checkpoint', 'run-r2', '5' * 64),
+        ContentRef('tool_run', 'run-r2', '6' * 64),
+        binding.head_ref,
+        binding.snapshot_ref,
+        ContentRef('checkpoint', 'run-r2', '5' * 64),
+        0,
+    )
+
+    body_file_src = SourceRef('body/context.json', 'a' * 64)
+    gds_file_src = SourceRef('source.gds', '7' * 64)
+    phys_file_src = SourceRef('tech/physical_profile.yaml', 'c' * 64)
+    btap_n_pol_src = SourceRef('tech/drawn_layers.yaml', 'b' * 64, field='/layers/8')
+    btap_p_pol_src = SourceRef('tech/drawn_layers.yaml', 'b' * 64, field='/layers/9')
+    btap_n_pair_src = replace(btap_n_pol_src, field='/layers/8/electrical_connects')
+    btap_p_pair_src = replace(btap_p_pol_src, field='/layers/9/electrical_connects')
+    op_src = replace(phys_file_src, field='/operators/body_context~12')
+
+    rec_176_id = 'e' * 64
+    rec_240_id = '9' * 64
+    rail_rec_id = 'f' * 64
+    other_rail_id = '8' * 64
+    rec_176_src = SourceRef('source.gds', '7' * 64, byte_offset=176, record_index=1)
+    rec_240_src = SourceRef('source.gds', '7' * 64, byte_offset=240, record_index=2)
+    rail_rec_src = SourceRef('source.gds', '7' * 64, byte_offset=2352, record_index=35)
+    other_rail_src = SourceRef('source.gds', '7' * 64, byte_offset=2480, record_index=37)
+    vss_query_src = SourceRef('query/raw/net_shapes_n_lo.txt', '5' * 64, line=3, column=1)
+    vdd_query_src = SourceRef('query/raw/net_shapes_n_hi.txt', '6' * 64, line=3, column=1)
+    vss_ev_sha = 'a1' * 32
+    vdd_ev_sha = 'b2' * 32
+
+    shapes = (
+        FrozenMap({'id': 'BN.ext', 'layer': 'BODY_N', 'bbox': (Fraction(-20), Fraction(46), Fraction(0), Fraction(60))}),
+        FrozenMap({'id': 'BP.ext', 'layer': 'BODY_P', 'bbox': (Fraction(-20), Fraction(70), Fraction(0), Fraction(84))}),
+        FrozenMap({'id': 'MN.ext', 'layer': 'M1', 'bbox': (Fraction(-20), Fraction(48), Fraction(0), Fraction(58))}),
+        FrozenMap({'id': 'MP.ext', 'layer': 'M1', 'bbox': (Fraction(-20), Fraction(72), Fraction(0), Fraction(82))}),
+        FrozenMap({'id': 'TN.ext', 'layer': 'BTAP_N', 'bbox': (Fraction(-19), Fraction(48), Fraction(-17), Fraction(57))}),
+        FrozenMap({'id': 'TP.ext', 'layer': 'BTAP_P', 'bbox': (Fraction(-19), Fraction(73), Fraction(-17), Fraction(81))}),
+    )
+    path_objs = (rec_176_id, 'BN.ext', 'TN.ext', 'MN.ext', rail_rec_id)
+    assoc_src = replace(body_file_src, field='/associations/0')
+
+    snapshot_state = FrozenMap({
+        'geometry': FrozenMap({
+            'records': FrozenMap({
+                rec_176_id: FrozenMap({'source': source_value(rec_176_src)}),
+                rec_240_id: FrozenMap({'source': source_value(rec_240_src)}),
+                rail_rec_id: FrozenMap({'source': source_value(rail_rec_src)}),
+                other_rail_id: FrozenMap({'source': source_value(other_rail_src)}),
+            }),
+        }),
+        'layers': FrozenMap({
+            'BTAP_N': FrozenMap({
+                'policy': FrozenMap({
+                    'source': source_value(btap_n_pol_src),
+                    'declaration': FrozenMap({
+                        'role': 'body_contact',
+                        'enclosure_rule': 'T05.contact_enclosure',
+                        'electrical_connects': ('BODY_N', 'M1'),
+                    }),
+                }),
+            }),
+            'BTAP_P': FrozenMap({
+                'policy': FrozenMap({
+                    'source': source_value(btap_p_pol_src),
+                    'declaration': FrozenMap({
+                        'role': 'body_contact',
+                        'enclosure_rule': 'T05.contact_enclosure',
+                        'electrical_connects': ('BODY_P', 'M1'),
+                    }),
+                }),
+            }),
+        }),
+        'annotation': FrozenMap({
+            'evidence': FrozenMap({
+                vss_ev_sha: FrozenMap({
+                    'record': FrozenMap({
+                        'field_sources': FrozenMap({
+                            'bbox_nm': FrozenMap({'sources': (source_value(vss_query_src),)}),
+                            'schematic_name': FrozenMap({'sources': (source_value(vss_query_src),)}),
+                        }),
+                    }),
+                }),
+                vdd_ev_sha: FrozenMap({
+                    'record': FrozenMap({
+                        'field_sources': FrozenMap({
+                            'bbox_nm': FrozenMap({'sources': (source_value(vdd_query_src),)}),
+                            'schematic_name': FrozenMap({'sources': (source_value(vdd_query_src),)}),
+                        }),
+                    }),
+                }),
+            }),
+        }),
+        'body': FrozenMap({
+            'binding': FrozenMap({
+                'body_evidence': FrozenMap({
+                    'sources': (source_value(body_file_src), source_value(gds_file_src)),
+                    'payload': FrozenMap({'shapes': shapes}),
+                }),
+                'physical': FrozenMap({'sources': (source_value(phys_file_src),)}),
+            }),
+            'tap_audits': (
+                FrozenMap({
+                    'tap_id': 'TN.ext',
+                    'layer': 'BTAP_N',
+                    'threshold_nm': Fraction(1),
+                    'body_margins_nm': (Fraction(1), Fraction(2), Fraction(17), Fraction(3)),
+                    'rail_margins_nm': (Fraction(1), Fraction(0), Fraction(17), Fraction(1)),
+                }),
+            ),
+            'paths': (
+                FrozenMap({
+                    'device_id': FrozenMap({'name': 'MN0'}),
+                    'local_body_record_id': rec_176_id,
+                    'external_body_id': 'BN.ext',
+                    'tap_id': 'TN.ext',
+                    'external_rail_id': 'MN.ext',
+                    'rail_record_id': rail_rec_id,
+                    'association_source': source_value(assoc_src),
+                    'context_claim': 'VDD',
+                    'observed_net_ids': (FrozenMap({'name': 'VSS'}),),
+                    'rail_component_ref': FrozenMap({'sha256': '3' * 64}),
+                    'body_edge_length_nm': Fraction(14),
+                    'rail_edge_length_nm': Fraction(10),
+                    'evidence_refs': (FrozenMap({'sha256': vss_ev_sha}),),
+                }),
+            ),
+        }),
+    })
+
+    # 1. T05 exact source verification (BTAP_N vs BTAP_P, conductor shape, physical operator):
+    t05_rule = next(r for r in catalog.rules if r.id == 'T05.contact_enclosure')
+    param_src = t05_rule.location('parameters/enclosure_nm')
+    tn_src = replace(body_file_src, field='/shapes/4')
+    tp_src = replace(body_file_src, field='/shapes/5')
+    bn_src = replace(body_file_src, field='/shapes/0')
+    mn_src = replace(body_file_src, field='/shapes/2')
+    mp_src = replace(body_file_src, field='/shapes/3')
+
+    tap_issue = _sample_item(
+        0,
+        check='external_tap_enclosure',
+        code='BodyTapEnclosureFailure',
+        field='/shapes/4',
+        object_ids=('TN.ext', 'BN.ext', 'MN.ext'),
+        device_ids=('MN0',),
+        association_indices=(0,),
+        tap_id='TN.ext',
+    )
+    t05_body_pass = Observation(
+        'external_enclosure',
+        ('TN.ext', 'BN.ext'),
+        'pass',
+        FrozenMap({
+            'connector_layer': 'BTAP_N',
+            'side_layer': 'BODY_N',
+            'side': 'body',
+            'candidate_ids': ('BN.ext',),
+            'margins_nm': (Fraction(1), Fraction(2), Fraction(17), Fraction(3)),
+            'threshold_nm': 1,
+            'connector_bbox_nm': shapes[4]['bbox'],
+            'conductor_bbox_nm': shapes[0]['bbox'],
+        }),
+        (tn_src, bn_src, btap_n_pair_src, param_src, op_src),
+    )
+    t05_rail_viol = Observation(
+        'external_enclosure',
+        ('TN.ext', 'MN.ext'),
+        'violation',
+        FrozenMap({
+            'connector_layer': 'BTAP_N',
+            'side_layer': 'M1',
+            'side': 'rail',
+            'candidate_ids': ('MN.ext',),
+            'margins_nm': (Fraction(1), Fraction(0), Fraction(17), Fraction(1)),
+            'threshold_nm': 1,
+            'connector_bbox_nm': shapes[4]['bbox'],
+            'conductor_bbox_nm': shapes[2]['bbox'],
+        }),
+        (tn_src, mn_src, btap_n_pair_src, param_src, op_src),
+    )
+
+    def _audit_t05(*obs_rows: Observation):
+        checks = tuple(
+            RuleCheck(rule, 'violation', observations=obs_rows) if rule.id == 'T05.contact_enclosure'
+            else RuleCheck(rule, 'pass')
+            for rule in catalog.rules
+        )
+        return freeze_rule_audit(
+            binding,
+            RuleReport(version, catalog, checks),
+            external_body_issues=(tap_issue,),
+            snapshot_state=snapshot_state,
+        )
+
+    assert [i.code for i in _audit_t05(t05_body_pass, t05_rail_viol).issues] == [
+        'BodyTapEnclosureFailure', 'RuleViolation',
+    ]
+    for bad_obs_pair in (
+        # R2-02(a): BTAP_N declaration replaced with BTAP_P on violating observation
+        (t05_body_pass, replace(t05_rail_viol, sources=(tn_src, mn_src, btap_p_pair_src, param_src, op_src))),
+        # R2-02(a) passing-side variant: BTAP_N declaration replaced with BTAP_P on passing observation only
+        (replace(t05_body_pass, sources=(tn_src, bn_src, btap_p_pair_src, param_src, op_src)), t05_rail_viol),
+        # Wrong conductor shape source (MP.ext instead of MN.ext)
+        (t05_body_pass, replace(t05_rail_viol, sources=(tn_src, mp_src, btap_n_pair_src, param_src, op_src))),
+        # Wrong physical operator SHA-256
+        (t05_body_pass, replace(t05_rail_viol, sources=(
+            tn_src, mn_src, btap_n_pair_src, param_src, replace(op_src, sha256='0' * 64),
+        ))),
+    ):
+        assert [i.code for i in _audit_t05(*bad_obs_pair).issues] == [
+            'RuleViolation', 'BodyTapEnclosureFailure', 'InconsistentExternalBodyAudit',
+        ]
+
+    # 2. T04 exact source verification (TN.ext vs TP.ext, GDS offset 176 vs 240, rail GDS offset, net query source):
+    rail_issue = _sample_item(
+        0,
+        check='external_rail_claim',
+        code='BodyTargetRailMismatch',
+        field='/associations/0/expected_semantic_rail',
+        object_ids=path_objs,
+        device_ids=('MN0',),
+        association_indices=(0,),
+        tap_id='TN.ext',
+        path_objects=path_objs,
+    )
+    t04_sources = (assoc_src, rec_176_src, rail_rec_src, bn_src, tn_src, mn_src, vss_query_src)
+    t04_obs = Observation(
+        'body_to_rail',
+        ('MN0', *path_objs),
+        'violation',
+        FrozenMap({
+            'claim': 'VDD',
+            'observed_nets': ('VSS',),
+            'rail_component': '3' * 64,
+            'body_edge_length_nm': Fraction(14),
+            'rail_edge_length_nm': Fraction(10),
+            'body_candidates': ('BN.ext',),
+            'rail_candidates': (rail_rec_id,),
+        }),
+        t04_sources,
+    )
+
+    def _audit_t04(obs: Observation):
+        checks = tuple(
+            RuleCheck(rule, 'violation', observations=(obs,)) if rule.id == 'T04.body'
+            else RuleCheck(rule, 'pass')
+            for rule in catalog.rules
+        )
+        return freeze_rule_audit(
+            binding,
+            RuleReport(version, catalog, checks),
+            external_body_issues=(rail_issue,),
+            snapshot_state=snapshot_state,
+        )
+
+    assert [i.code for i in _audit_t04(t04_obs).issues] == ['BodyTargetRailMismatch', 'RuleViolation']
+    for bad_srcs in (
+        # R2-02(b): TN.ext (/shapes/4) replaced with TP.ext (/shapes/5)
+        (assoc_src, rec_176_src, rail_rec_src, bn_src, tp_src, mn_src, vss_query_src),
+        # R2-02(c): GDS record offset 176 replaced with 240
+        (assoc_src, rec_240_src, rail_rec_src, bn_src, tn_src, mn_src, vss_query_src),
+        # Local M1 rail GDS record replaced with another M1 GDS record
+        (assoc_src, rec_176_src, other_rail_src, bn_src, tn_src, mn_src, vss_query_src),
+        # External rail MN.ext replaced with MP.ext
+        (assoc_src, rec_176_src, rail_rec_src, bn_src, tn_src, mp_src, vss_query_src),
+        # Net query evidence source replaced with VDD query source
+        (assoc_src, rec_176_src, rail_rec_src, bn_src, tn_src, mn_src, vdd_query_src),
+    ):
+        assert [i.code for i in _audit_t04(replace(t04_obs, sources=bad_srcs)).issues] == [
+            'RuleViolation', 'BodyTargetRailMismatch', 'InconsistentExternalBodyAudit',
+        ]
+

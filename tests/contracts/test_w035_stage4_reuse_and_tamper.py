@@ -338,9 +338,18 @@ def test_normal_control_keeps_clean_snapshot_and_wrong_type_reuses_replays_and_b
             assert bad_rec.status == 'sealed_no_publication'
             assert bad_fail.category == 'internal' and bad_fail.code == 'InternalStageFailure'
 
-    # 5. CR1 internal snapshot fault injection: swapping MN0.B (or MN0.D) physical node_refs/component_refs
-    # with MP0's real physical references and recomputing snapshot/event/head/context digests must NEVER close as no_change.
+
+def test_cr1_and_r2_01_snapshot_object_and_binding_tamper_never_closes_no_change(tmp_path, monkeypatch):
+    """CR1 physical object swaps and R2-01 forged Stage 2 bindings with recomputed digests must never close as no_change."""
     from layauto_v2.constraints.drc_context import ConstraintContext
+
+    repo = PublicationRepository()
+    normal_site = stage_sample(tmp_path / 'normal', 'normal')
+    _, normal_s2 = capture(repo, normal_site, 'normal-run', lineage='normal-lineage', budget=400)
+    normal_ctx = pipeline.publish_stage2(repo, normal_s2)
+    assert isinstance(normal_ctx, SealedContext)
+    normal_head = repo.read(normal_ctx.head_ref)
+    normal_snap = repo.read(normal_head.snapshot_ref)
 
     _, cr1_s2 = capture(
         repo, normal_site, 'normal-cr1-tamper', lineage='normal-lineage', head=normal_ctx.head_ref.id, budget=400
@@ -472,4 +481,206 @@ def test_normal_control_keeps_clean_snapshot_and_wrong_type_reuses_replays_and_b
         t08 = direct_report.for_rule('T08.terminal_graph')
         assert t08.status == 'indeterminate' and t08.policy_action == 'indeterminate_then_reject'
         assert t08.issue is not None and t08.issue.code == expected_t08_code
+
+    # 6. R2-01 independent binding verification:
+    #    (a) Zeroing body.binding.channel_binding_ref.sha256 (both alone and synchronized with channels.binding_ref),
+    #    (b) Replacing all 8 terminals' target.binding_ref on normal with a real body_enclosure TerminalRef('binding', ...),
+    #    (c) Zeroing body.binding.local_ref + connectivity.binding_id, and
+    #    (d) Zeroing annotation.binding_id + targets[*].id.binding_ref + body.binding.annotation_binding_ref.
+    #    Recomputing snapshot/event/head/context digests must NEVER close as no_change.
+    from shutil import copytree
+    from layauto_v2.derive.body_relations import derive_stage2_bindings
+    from layauto_v2.domain.evidence import EvidenceRecord
+    from layauto_v2.importers.config import load_document
+
+    enc_bind_site = copytree(normal_site, tmp_path / 'enc-real-binding')
+    copyfile(FIXTURE / 'failures/body_enclosure/body/context.json', enc_bind_site / 'body/context.json')
+    rebind(enc_bind_site)
+    enc_ready, _ = capture(repo, enc_bind_site, 'enc-real-binding-run', lineage='enc-bind-lineage', budget=400)
+    enc_cp = repo.read(enc_ready.checkpoint_ref)
+    enc_tool = repo.read(enc_cp.tool_ref)
+    enc_parse = repo.read(enc_cp.parse_ref)
+    enc_evs = tuple(repo.read(r) for r in enc_cp.evidence_refs)
+    from layauto_v2.domain.channel_identity import ChannelSeed
+    from layauto_v2.domain.net_annotation import NetEvidence
+    from layauto_v2.normalization.component import normalize
+    from layauto_v2.normalization.geometry_input import geometry_from_inputs_ready
+    from layauto_v2.normalization.net_annotation import _capture_binding
+
+    enc_geo = geometry_from_inputs_ready(enc_ready, enc_cp, enc_parse, enc_tool, enc_evs)
+    enc_cb = _capture_binding(enc_geo.semantic_input)
+    enc_sem = normalize(enc_geo.semantic_input)
+    assert enc_sem.status != 'error'
+    enc_facts = enc_sem.completed
+    enc_devs = {i.device_id: i for i in enc_facts.device_identities}
+    enc_nets = {i.query_key: i for i in enc_facts.net_identities}
+    enc_cseeds = tuple(
+        ChannelSeed(s.semantic_id, s.query_key, s.record, enc_devs[s.semantic_id].provenance)
+        for s in enc_facts.device_seeds
+    )
+    enc_nevs = tuple(
+        NetEvidence(s.semantic_id, s.query_key, s.record, enc_nets[s.query_key].provenance)
+        for s in enc_facts.net_seeds
+    )
+    normal_expected = pipeline._expected_stage2_bindings_for_snapshot(
+        repo,
+        current_run_id='normal-cr1-tamper',
+        current_attempt=cr1_attempt,
+        checkpoint=repo.read(cr1_ctx.checkpoint_ref),
+        tool=repo.read(repo.read(cr1_ctx.checkpoint_ref).tool_ref),
+        snapshot=normal_snap,
+        origin_checkpoint=repo.read(normal_snap.checkpoint_ref),
+    )
+    enc_body_src = next(s for s in enc_tool.sources if s.uri == 'body/context.json')
+    enc_gds_src = next(s for s in enc_tool.sources if s.uri == 'source.gds')
+    enc_derived_src = next(s for s in enc_tool.sources if s.uri == enc_cp.ready_value['tech_bundle']['owners']['derived']['path'])
+    enc_derived_ev = EvidenceRecord('derived', load_document(enc_derived_src), (enc_derived_src.ref(),))
+    enc_body_ev = EvidenceRecord('body', load_document(enc_body_src), (enc_body_src.ref(), enc_gds_src.ref()))
+    enc_expected = derive_stage2_bindings(
+        local=normal_expected.local,  # identical source.gds and tech owners between normal and body_enclosure
+        source_circuit=enc_facts.source,
+        channel_seeds=enc_cseeds,
+        raw_net_evidence=enc_nevs,
+        derived=enc_derived_ev,
+        body_evidence=enc_body_ev,
+        capture_binding=enc_cb,
+    )
+    real_enc_term_binding = FrozenMap({
+        'kind': 'binding',
+        'sha256': enc_expected.terminal_binding_ref.sha256,
+    })
+    assert real_enc_term_binding != orig_terms[0]['target']['binding_ref']
+
+    orig_body = normal_snap.state['body']
+    orig_body_binding = orig_body['binding']
+    zero_sha = '0' * 64
+
+    # R2-01 (1a): Exact counterexample — body.binding.channel_binding_ref.sha256 set to all zeros.
+    zero_body_channel_ref = FrozenMap({**dict(orig_body_binding['channel_binding_ref']), 'sha256': zero_sha})
+    r2_01_zero_body_channel_state = FrozenMap({
+        **dict(normal_snap.state),
+        'body': FrozenMap({
+            **dict(orig_body),
+            'binding': FrozenMap({**dict(orig_body_binding), 'channel_binding_ref': zero_body_channel_ref}),
+        }),
+    })
+
+    # R2-01 (1b): Synchronized channel binding tamper across both body.binding and channels table.
+    orig_channels = normal_snap.state['channels']
+    synced_channels_dict = dict(orig_channels)
+    synced_channels_dict['binding_ref'] = zero_body_channel_ref
+    for table_key in ('locations', 'associations', 'topology', 'measurements', 'fin_relations', 'comparisons'):
+        synced_channels_dict[table_key] = tuple(
+            FrozenMap({
+                **dict(item),
+                'fields': FrozenMap({**dict(item['fields']), 'binding_ref': zero_body_channel_ref}),
+            })
+            for item in orig_channels[table_key]
+        )
+    r2_01_synced_zero_channel_state = FrozenMap({
+        **dict(r2_01_zero_body_channel_state),
+        'channels': FrozenMap(synced_channels_dict),
+    })
+
+    # R2-01 (2): Exact counterexample — all 8 terminals' target.binding_ref replaced with body_enclosure's real TerminalRef.
+    r2_01_foreign_terminal_binding_state = FrozenMap({
+        **dict(normal_snap.state),
+        'terminals': tuple(
+            FrozenMap({
+                **dict(t_row),
+                'target': FrozenMap({**dict(t_row['target']), 'binding_ref': real_enc_term_binding}),
+            })
+            for t_row in orig_terms
+        ),
+    })
+
+    # R2-01 (3): Synchronized local_ref + connectivity.binding_id set to all zeros.
+    zero_local_ref = FrozenMap({**dict(orig_body_binding['local_ref']), 'sha256': zero_sha})
+    r2_01_zero_local_binding_state = FrozenMap({
+        **dict(normal_snap.state),
+        'connectivity': FrozenMap({**dict(normal_snap.state['connectivity']), 'binding_id': zero_sha}),
+        'body': FrozenMap({
+            **dict(orig_body),
+            'binding': FrozenMap({**dict(orig_body_binding), 'local_ref': zero_local_ref}),
+        }),
+    })
+
+    # R2-01 (4): Synchronized annotation.binding_id + targets[*].id.binding_ref + body.binding.annotation_binding_ref set to zeros.
+    orig_ann = normal_snap.state['annotation']
+    zero_ann_ref = FrozenMap({**dict(orig_body_binding['annotation_binding_ref']), 'sha256': zero_sha})
+    zero_ann_targets = FrozenMap({
+        t_sha: FrozenMap({
+            **dict(t_row),
+            'id': FrozenMap({
+                **dict(t_row['id']),
+                'binding_ref': FrozenMap({**dict(t_row['id']['binding_ref']), 'sha256': zero_sha}),
+            }),
+        })
+        for t_sha, t_row in orig_ann['targets'].items()
+    })
+    r2_01_zero_ann_binding_state = FrozenMap({
+        **dict(normal_snap.state),
+        'annotation': FrozenMap({**dict(orig_ann), 'binding_id': zero_sha, 'targets': zero_ann_targets}),
+        'body': FrozenMap({
+            **dict(orig_body),
+            'binding': FrozenMap({**dict(orig_body_binding), 'annotation_binding_ref': zero_ann_ref}),
+        }),
+    })
+
+    for r2_idx, r2_bad_state in enumerate((
+        r2_01_zero_body_channel_state,
+        r2_01_synced_zero_channel_state,
+        r2_01_foreign_terminal_binding_state,
+        r2_01_zero_local_binding_state,
+        r2_01_zero_ann_binding_state,
+    )):
+        b_snap, b_snap_ref, b_ev, b_ev_ref, b_head, b_head_ref = _replace_snapshot_in_repo(
+            repo, normal_ctx.head_ref, r2_bad_state
+        )
+        b_sealed = replace(cr1_ctx, head_ref=b_head_ref)
+        b_sealed_ref = content_ref(b_sealed)
+        b_attempt = replace(cr1_attempt, context_ref=b_sealed_ref)
+        b_attempt_ref = content_ref(b_attempt)
+        b_extra = (
+            (b_snap_ref, encode_record(b_snap)),
+            (b_ev_ref, encode_record(b_ev)),
+            (b_head_ref, encode_record(b_head)),
+            (b_sealed_ref, encode_record(b_sealed)),
+            (b_attempt_ref, encode_record(b_attempt)),
+        )
+        b_attempts = dict(repo._root.attempts)
+        b_attempts['normal-cr1-tamper'] = b_attempt_ref
+        b_heads = dict(repo._root.heads)
+        b_heads['normal-lineage'] = b_head_ref
+
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                repo,
+                '_root',
+                replace(
+                    repo._root,
+                    attempts=tuple(b_attempts.items()),
+                    heads=tuple(b_heads.items()),
+                    contents=repo._root.contents + b_extra,
+                ),
+            )
+            with pytest.raises(SnapshotDiagnosticError):
+                pipeline.open_constraint_context(repo, 'normal-cr1-tamper', b_sealed_ref)
+
+            r2_close = Stage5Request(
+                'normal-cr1-tamper',
+                'normal-lineage',
+                b_attempt.revision,
+                b_sealed_ref,
+                b_head_ref,
+                f'r2-01-close-{r2_idx}',
+            )
+            r2_closure = pipeline.run_stage5(repo, r2_close)
+            r2_rec = repo.read(r2_closure.run_record_ref)
+            r2_fail = repo.read(r2_rec.failure_ref)
+            assert r2_rec.status == 'sealed_no_publication'
+            assert r2_fail.category == 'internal' and r2_fail.code == 'InternalStageFailure'
+            with pytest.raises(ExportError) as r2_exp:
+                pipeline.export_core_artifacts(repo, 'normal-cr1-tamper', f'r2-01-no-export-{r2_idx}')
+            assert r2_exp.value.code == 'RunNotExportable'
 

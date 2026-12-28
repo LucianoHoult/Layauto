@@ -75,6 +75,8 @@ class _AssembledInitialState(ProposedInitialState):
         object.__setattr__(self, 'connectivity', terminal.local)
         object.__setattr__(self, 'annotation', terminal.annotation)
         object.__setattr__(self, 'terminals', terminal.relations)
+        object.__setattr__(self, 'channel_seeds', terminal.channel_seeds)
+        object.__setattr__(self, 'raw_net_evidence', terminal.net_evidence)
         object.__setattr__(self, 'channel_observations', terminal.channel_observations)
         object.__setattr__(self, 'body', terminal.body)
         object.__setattr__(self, 'body_evidence', terminal.body_evidence)

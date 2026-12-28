@@ -364,11 +364,151 @@ def _body_evidence_owner(value: FrozenMap, snapshot: BaselineSnapshot,
     return EvidenceRecord('body', document, (body_source.ref(), gds_source.ref()))
 
 
+_STAGE2_BINDING_CACHE_LIMIT = 16
+_STAGE2_BINDING_CACHE: dict[
+    tuple[ContentRef, ContentRef, ContentRef, ContentRef, tuple[ContentRef, ...]],
+    object,
+] = {}
+
+
+def _expected_stage2_bindings_for_snapshot(
+    repository: PublicationRepository,
+    *,
+    current_run_id: str,
+    current_attempt: RunAttempt,
+    checkpoint: InputCheckpoint,
+    tool: ToolRunResult,
+    snapshot: BaselineSnapshot,
+    origin_checkpoint: InputCheckpoint,
+) -> object:
+    """Recompute Stage 2 bindings exclusively from the authenticated creating checkpoint."""
+    from layauto_v2.derive.body_relations import derive_stage2_bindings
+    from layauto_v2.domain.channel_identity import ChannelSeed
+    from layauto_v2.domain.local_connectivity import ContactProblem
+    from layauto_v2.domain.net_annotation import NetEvidence
+    from layauto_v2.domain.publication import SnapshotDiagnosticError
+    from layauto_v2.domain.publication_codec import content_ref
+    from layauto_v2.domain.regions import RegionProblem
+    from layauto_v2.normalization.component import normalize
+    from layauto_v2.normalization.geometry_input import GeometryInputError, geometry_from_inputs_ready
+    from layauto_v2.normalization.net_annotation import _capture_binding
+    from layauto_v2.state.coordinate import build_partition
+    from layauto_v2.state.layout_store import build_layout
+    from layauto_v2.state.local_connectivity import build_local_connectivity_draft
+    from layauto_v2.state.occupancy import build_occupancy
+    from layauto_v2.state.regions import build_effective_draft
+
+    origin_value = origin_checkpoint.ready_value
+    origin_parse_ref = origin_checkpoint.parse_ref
+    if (origin_checkpoint.outcome != 'inputs_ready' or origin_value is None or origin_parse_ref is None
+            or digest(origin_value) != snapshot.binding['value_digest']):
+        raise RepositoryConflict(
+            'BindingConflict',
+            f'{snapshot.checkpoint_ref.id}: origin checkpoint differs from snapshot binding',
+        )
+    origin_current_attempt = (
+        current_attempt if origin_checkpoint.run_id == current_run_id
+        else repository.load_attempt(origin_checkpoint.run_id)
+    )
+    origin_ready_attempt = RunAttempt(
+        origin_current_attempt.request,
+        revision=origin_checkpoint.revision,
+        phase='unsealed',
+        checkpoint_ref=snapshot.checkpoint_ref,
+    )
+    origin_ready_attempt_ref = content_ref(origin_ready_attempt)
+    if repository.read(origin_ready_attempt_ref) != origin_ready_attempt:
+        raise RepositoryConflict(
+            'BindingConflict',
+            f'{snapshot.checkpoint_ref.id}: origin ready attempt differs from stored record',
+        )
+    origin_parse = cast(ParseAudit, repository.read(origin_parse_ref))
+    origin_tool = (
+        tool if origin_checkpoint.tool_ref == checkpoint.tool_ref
+        else cast(ToolRunResult, repository.read(origin_checkpoint.tool_ref))
+    )
+    origin_evidence_audits = tuple(
+        cast(EvidenceAudit, repository.read(ref)) for ref in origin_checkpoint.evidence_refs
+    )
+    cache_key = (
+        snapshot.checkpoint_ref,
+        origin_ready_attempt_ref,
+        origin_parse_ref,
+        origin_checkpoint.tool_ref,
+        origin_checkpoint.evidence_refs,
+    )
+    cached = _STAGE2_BINDING_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    origin_drawn = _constraint_owner('drawn', origin_value, snapshot, origin_tool)
+    origin_derived = _constraint_owner('derived', origin_value, snapshot, origin_tool)
+    origin_rules = _constraint_owner('rules', origin_value, snapshot, origin_tool)
+    origin_physical = _constraint_owner('physical', origin_value, snapshot, origin_tool)
+    origin_formats = _constraint_owner('formats', origin_value, snapshot, origin_tool)
+    origin_body_evidence = _body_evidence_owner(origin_value, snapshot, origin_tool)
+
+    try:
+        origin_ready = InputsReady(
+            origin_checkpoint.run_id,
+            origin_ready_attempt,
+            snapshot.checkpoint_ref,
+            origin_checkpoint.tool_ref,
+            origin_parse_ref,
+            origin_checkpoint.evidence_refs,
+            origin_value,
+        )
+        origin_geo_input = geometry_from_inputs_ready(
+            origin_ready, origin_checkpoint, origin_parse, origin_tool, origin_evidence_audits
+        )
+        origin_capture_binding = _capture_binding(origin_geo_input.semantic_input)
+        origin_semantic = normalize(origin_geo_input.semantic_input)
+        if origin_semantic.status == 'error':
+            raise SnapshotDiagnosticError('origin checkpoint failed semantic normalization during readback')
+        facts = origin_semantic.completed
+        gds_record = next(rec for rec in origin_parse.result.completed if rec.kind == 'gds')
+        origin_local = build_local_connectivity_draft(
+            build_effective_draft(
+                build_occupancy(build_partition(build_layout(gds_record, origin_drawn, origin_formats))),
+                origin_physical,
+            ),
+            origin_rules,
+        )
+        devices = {identity.device_id: identity for identity in facts.device_identities}
+        nets = {identity.query_key: identity for identity in facts.net_identities}
+        channel_seeds = tuple(
+            ChannelSeed(seed.semantic_id, seed.query_key, seed.record, devices[seed.semantic_id].provenance)
+            for seed in facts.device_seeds
+        )
+        raw_net_evidence = tuple(
+            NetEvidence(seed.semantic_id, seed.query_key, seed.record, nets[seed.query_key].provenance)
+            for seed in facts.net_seeds
+        )
+        expected = derive_stage2_bindings(
+            local=origin_local,
+            source_circuit=facts.source,
+            channel_seeds=channel_seeds,
+            raw_net_evidence=raw_net_evidence,
+            derived=origin_derived,
+            body_evidence=origin_body_evidence,
+            capture_binding=origin_capture_binding,
+        )
+    except SnapshotDiagnosticError:
+        raise
+    except (GeometryInputError, RegionProblem, ContactProblem, ValueError, TypeError, KeyError, StopIteration) as exc:
+        raise SnapshotDiagnosticError(f'failed to reconstruct Stage 2 bindings from origin checkpoint: {exc}') from exc
+
+    if len(_STAGE2_BINDING_CACHE) >= _STAGE2_BINDING_CACHE_LIMIT:
+        _STAGE2_BINDING_CACHE.pop(next(iter(_STAGE2_BINDING_CACHE)))
+    _STAGE2_BINDING_CACHE[cache_key] = expected
+    return expected
+
+
 def open_constraint_context(repository: PublicationRepository, run_id: str,
                             context_ref: ContentRef | None) -> ConstraintContext:
     """Resolve only stored references. A reusing run keeps its own input audit and the original snapshot."""
     from layauto_v2.constraints.drc_context import CheckedVersion, ConstraintContext
-    from layauto_v2.derive.body_relations import verify_snapshot_body_diagnostics
+    from layauto_v2.derive.body_relations import ExpectedStage2Bindings, verify_snapshot_body_diagnostics
     from layauto_v2.domain.geometry import mapping
     from layauto_v2.domain.source_location import ref_from_location
     from layauto_v2.normalization.semantic import build_source_operands
@@ -401,15 +541,29 @@ def open_constraint_context(repository: PublicationRepository, run_id: str,
         raise RepositoryConflict('BindingConflict', f'{sealed.checkpoint_ref.id}: input binding differs from {head.snapshot_ref.id}')
 
     # A reused head reports an additional checkpoint from the creating run.
-    # Authenticate that backlink before exposing it in CheckedVersion.
-    if snapshot.checkpoint_ref != sealed.checkpoint_ref:
-        repository.read(snapshot.checkpoint_ref)
+    # Authenticate that backlink once before exposing it in CheckedVersion and Stage 2 binding reconstruction.
+    origin_checkpoint = (
+        checkpoint if snapshot.checkpoint_ref == sealed.checkpoint_ref
+        else cast(InputCheckpoint, repository.read(snapshot.checkpoint_ref))
+    )
     tool = cast(ToolRunResult, repository.read(checkpoint.tool_ref))
     drawn = _constraint_owner('drawn', value, snapshot, tool)
     derived = _constraint_owner('derived', value, snapshot, tool)
     rules = _constraint_owner('rules', value, snapshot, tool)
     physical = _constraint_owner('physical', value, snapshot, tool)
     body_evidence = _body_evidence_owner(value, snapshot, tool)
+    expected_bindings = cast(
+        ExpectedStage2Bindings,
+        _expected_stage2_bindings_for_snapshot(
+            repository,
+            current_run_id=run_id,
+            current_attempt=attempt,
+            checkpoint=checkpoint,
+            tool=tool,
+            snapshot=snapshot,
+            origin_checkpoint=origin_checkpoint,
+        ),
+    )
     version = CheckedVersion(context_ref, sealed.checkpoint_ref, checkpoint.tool_ref, sealed.head_ref,
                              head.snapshot_ref, snapshot.checkpoint_ref, snapshot.version)
     # Reuse W007's interpretation of *this checking run's* original source CDL.
@@ -427,6 +581,7 @@ def open_constraint_context(repository: PublicationRepository, run_id: str,
         physical=physical,
         rules=rules,
         allowed_sources={(s.uri, s.sha256) for s in tool.sources},
+        expected_bindings=expected_bindings,
     )
     return ConstraintContext._published(version, snapshot, RuleCatalog.from_owner(rules.payload, rules.sources[0]),
                                         physical, value, current_value(source_circuit), target, head.eco_commits)
@@ -493,6 +648,7 @@ def prepare_stage5(repository: PublicationRepository, request: Stage5Request, *,
                 report,
                 external_body_issues=external_issues,
                 body_state=mapping(view.snapshot.state['body']),
+                snapshot_state=view.snapshot.state,
             )
         except RepositoryConflict:
             raise

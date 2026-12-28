@@ -289,8 +289,115 @@ def test_v2_01_stage5_wrong_rail_reuse_false_success_guard_and_enclosure_objects
         pipeline.publish_stage2(repo, clean_reb_s2)
     assert reb_exc.value.code == 'BindingConflict' and repo.snapshot() == before_reb
 
-    # 2. Real body_enclosure failed snapshot: V2-01 independent full object-path & node/component proof + negative controls.
-    enc_site = copytree(base_normal, tmp_path / 'enc-init')
+    # R2-02 (b) & (c): Wrong physical object sources on T04.body (keeping file SHA-256s, measurements, and violation status unchanged).
+    from layauto_v2.domain.source_location import ref_from_location
+
+    real_check_rules = constraints.check_rules
+
+    # R2-02 (b): T04 TN.ext source replaced with TP.ext's real /shapes/{idx} source.
+    _, r2_tp_s2 = capture(
+        repo, wr_verify_site, 'wr-r2-tp-src', lineage='wr-lineage', head=wr_ctx.head_ref.id, budget=400
+    )
+    r2_tp_ctx = pipeline.publish_stage2(repo, r2_tp_s2)
+    assert isinstance(r2_tp_ctx, SealedContext)
+    r2_tp_s5 = Stage5Request.from_sealed(
+        repo.load_attempt('wr-r2-tp-src'), r2_tp_ctx, idempotency_key='r2-tp-close'
+    )
+    with monkeypatch.context() as mp:
+        def _tp_ext_source_on_t04(view):
+            orig = real_check_rules(view)
+            body_ev = view.snapshot.state['body']['binding']['body_evidence']
+            ext_origin = ref_from_location(body_ev['sources'][0])
+            tp_idx = next(i for i, s in enumerate(body_ev['payload']['shapes']) if s['id'] == 'TP.ext')
+            tp_src = replace(ext_origin, field=f'/shapes/{tp_idx}')
+            new_checks = []
+            for chk in orig.checks:
+                if chk.rule.id != BODY:
+                    new_checks.append(chk)
+                    continue
+                new_obs = []
+                for obs in chk.observations:
+                    if obs.kind == 'body_to_rail' and obs.status == 'violation':
+                        assert obs.sources[4].uri == tp_src.uri and obs.sources[4].sha256 == tp_src.sha256
+                        assert obs.sources[4].field != tp_src.field
+                        srcs = list(obs.sources)
+                        srcs[4] = tp_src
+                        new_obs.append(replace(obs, sources=tuple(srcs)))
+                    else:
+                        new_obs.append(obs)
+                new_checks.append(replace(chk, observations=tuple(new_obs)))
+            return replace(orig, checks=tuple(new_checks))
+
+        mp.setattr(constraints, 'check_rules', _tp_ext_source_on_t04)
+        r2_tp_closure = pipeline.run_stage5(repo, r2_tp_s5)
+
+    r2_tp_rec = repo.read(r2_tp_closure.run_record_ref)
+    assert r2_tp_rec.status == 'sealed_no_publication' and r2_tp_rec.rule_ref is not None
+    r2_tp_audit = repo.read(r2_tp_rec.rule_ref)
+    assert [i.code for i in r2_tp_audit.issues] == [
+        'RuleViolation',
+        'BodyTargetRailMismatch',
+        'InconsistentExternalBodyAudit',
+    ]
+    assert r2_tp_audit.issues[-1].sources[0].field == '/checks/external_body_issues'
+
+    # R2-02 (c): T04 local GDS record offset 176 replaced with real GDS record at offset 240.
+    _, r2_gds_s2 = capture(
+        repo, wr_verify_site, 'wr-r2-gds-240', lineage='wr-lineage', head=wr_ctx.head_ref.id, budget=400
+    )
+    r2_gds_ctx = pipeline.publish_stage2(repo, r2_gds_s2)
+    assert isinstance(r2_gds_ctx, SealedContext)
+    r2_gds_s5 = Stage5Request.from_sealed(
+        repo.load_attempt('wr-r2-gds-240'), r2_gds_ctx, idempotency_key='r2-gds-close'
+    )
+    with monkeypatch.context() as mp:
+        def _gds_offset_240_on_t04(view):
+            orig = real_check_rules(view)
+            rec_240_src = next(
+                ref_from_location(r['source'])
+                for r in view.snapshot.state['geometry']['records'].values()
+                if r['source']['byte_offset'] == 240
+            )
+            new_checks = []
+            for chk in orig.checks:
+                if chk.rule.id != BODY:
+                    new_checks.append(chk)
+                    continue
+                new_obs = []
+                for obs in chk.observations:
+                    if obs.kind == 'body_to_rail' and obs.status == 'violation':
+                        assert obs.sources[1].byte_offset == 176
+                        assert obs.sources[1].uri == rec_240_src.uri
+                        assert obs.sources[1].sha256 == rec_240_src.sha256
+                        srcs = list(obs.sources)
+                        srcs[1] = rec_240_src
+                        new_obs.append(replace(obs, sources=tuple(srcs)))
+                    else:
+                        new_obs.append(obs)
+                new_checks.append(replace(chk, observations=tuple(new_obs)))
+            return replace(orig, checks=tuple(new_checks))
+
+        mp.setattr(constraints, 'check_rules', _gds_offset_240_on_t04)
+        r2_gds_closure = pipeline.run_stage5(repo, r2_gds_s5)
+
+    r2_gds_rec = repo.read(r2_gds_closure.run_record_ref)
+    assert r2_gds_rec.status == 'sealed_no_publication' and r2_gds_rec.rule_ref is not None
+    r2_gds_audit = repo.read(r2_gds_rec.rule_ref)
+    assert [i.code for i in r2_gds_audit.issues] == [
+        'RuleViolation',
+        'BodyTargetRailMismatch',
+        'InconsistentExternalBodyAudit',
+    ]
+    assert r2_gds_audit.issues[-1].sources[0].field == '/checks/external_body_issues'
+
+
+def test_v2_01_stage5_enclosure_objects_cr3_and_r2_02_btap_source(tmp_path, monkeypatch):
+    """Real body_enclosure failed snapshot: V2-01 object-path proof, CR3 cleared measurements, and R2-02(a) BTAP_N -> BTAP_P source swap."""
+    from layauto_v2.domain.codec import FrozenMap
+    from layauto_v2.domain.source_location import ref_from_location
+
+    repo = PublicationRepository()
+    enc_site = stage_sample(tmp_path / 'enc-init', 'normal')
     copyfile(FIXTURE / 'failures/body_enclosure/body/context.json', enc_site / 'body/context.json')
     rebind(enc_site)
     _, enc_s2 = capture(repo, enc_site, 'enc-init', lineage='enc-lineage', budget=400)
@@ -312,8 +419,6 @@ def test_v2_01_stage5_wrong_rail_reuse_false_success_guard_and_enclosure_objects
     )
 
     # CR3: Clearing actual margins_nm and threshold_nm on T05's violating observation must append InconsistentExternalBodyAudit.
-    from layauto_v2.domain.codec import FrozenMap
-
     _, enc_cr3_s2 = capture(
         repo, enc_site, 'enc-cr3-cleared', lineage='enc-lineage', head=enc_ctx.head_ref.id, budget=400
     )
@@ -356,6 +461,55 @@ def test_v2_01_stage5_wrong_rail_reuse_false_success_guard_and_enclosure_objects
     with pytest.raises(ExportError) as enc_cr3_exp:
         pipeline.export_core_artifacts(repo, 'enc-cr3-cleared', 'cr3-no-export')
     assert enc_cr3_exp.value.code == 'RunNotExportable'
+
+    # R2-02 (a): T05 BTAP_N electrical_connects source replaced with BTAP_P's real electrical_connects source.
+    _, r2_t05_s2 = capture(
+        repo, enc_site, 'enc-r2-btap-p-src', lineage='enc-lineage', head=enc_ctx.head_ref.id, budget=400
+    )
+    r2_t05_ctx = pipeline.publish_stage2(repo, r2_t05_s2)
+    assert isinstance(r2_t05_ctx, SealedContext)
+    r2_t05_s5 = Stage5Request.from_sealed(
+        repo.load_attempt('enc-r2-btap-p-src'), r2_t05_ctx, idempotency_key='r2-t05-close'
+    )
+    with monkeypatch.context() as mp:
+        def _btap_p_source_on_t05(view):
+            orig = real_check_rules(view)
+            btap_p_pol = ref_from_location(view.snapshot.state['layers']['BTAP_P']['policy']['source'])
+            btap_p_pair_src = replace(btap_p_pol, field=f'{btap_p_pol.field}/electrical_connects')
+            new_checks = []
+            for chk in orig.checks:
+                if chk.rule.id != CONTACT_ENCLOSURE:
+                    new_checks.append(chk)
+                    continue
+                new_obs = []
+                for obs in chk.observations:
+                    if obs.kind == 'external_enclosure' and obs.facts.get('connector_layer') == 'BTAP_N':
+                        assert obs.sources[2].uri == btap_p_pair_src.uri
+                        assert obs.sources[2].sha256 == btap_p_pair_src.sha256
+                        assert obs.sources[2].field != btap_p_pair_src.field
+                        srcs = list(obs.sources)
+                        srcs[2] = btap_p_pair_src
+                        new_obs.append(replace(obs, sources=tuple(srcs)))
+                    else:
+                        new_obs.append(obs)
+                new_checks.append(replace(chk, observations=tuple(new_obs)))
+            return replace(orig, checks=tuple(new_checks))
+
+        mp.setattr(constraints, 'check_rules', _btap_p_source_on_t05)
+        r2_t05_closure = pipeline.run_stage5(repo, r2_t05_s5)
+
+    r2_t05_rec = repo.read(r2_t05_closure.run_record_ref)
+    assert r2_t05_rec.status == 'sealed_no_publication' and r2_t05_rec.rule_ref is not None
+    r2_t05_audit = repo.read(r2_t05_rec.rule_ref)
+    assert [i.code for i in r2_t05_audit.issues] == [
+        'RuleViolation',
+        'BodyTapEnclosureFailure',
+        'InconsistentExternalBodyAudit',
+    ]
+    assert r2_t05_audit.issues[-1].sources[0].field == '/checks/external_body_issues'
+    with pytest.raises(ExportError) as r2_t05_exp:
+        pipeline.export_core_artifacts(repo, 'enc-r2-btap-p-src', 'r2-t05-no-export')
+    assert r2_t05_exp.value.code == 'RunNotExportable'
 
 
 def test_c15_combined_with_wrong_rail_seals_v0_and_retains_both_t04_and_t05_violations(tmp_path):

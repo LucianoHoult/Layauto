@@ -13,9 +13,10 @@ if TYPE_CHECKING:
     from layauto_v2.state.analysis_annotation import AnalysisAnnotationDraft
     from layauto_v2.state.mutation import ProposedInitialState
 
-from layauto_v2.domain.channel_identity import RationalRect
-from layauto_v2.domain.circuit import SemanticCircuitDraft
-from layauto_v2.domain.codec import FrozenMap, Value, freeze, rational
+from layauto_v2.annotation.net_regions import build_net_annotation_draft
+from layauto_v2.domain.channel_identity import ChannelProblem, ChannelSeed, RationalRect
+from layauto_v2.domain.circuit import SemanticCircuitDraft, semantic_value
+from layauto_v2.domain.codec import FrozenMap, Value, digest, freeze, rational
 from layauto_v2.domain.evidence import EvidenceRecord, SourceRef
 from layauto_v2.domain.geometry import (
     UnitBinding, evidence_value, integer, mapping, sequence, source_value, text,
@@ -23,7 +24,7 @@ from layauto_v2.domain.geometry import (
 from layauto_v2.domain.identifiers import CellId, NetId, QueryKey, identity_value
 from layauto_v2.domain.local_connectivity import LocalRef
 from layauto_v2.domain.net_annotation import (
-    AnnotationRef, NetEvidence, policy_for_operands, sha, validate_annotation_graph,
+    AnnotationProblem, AnnotationRef, NetEvidence, policy_for_operands, sha, validate_annotation_graph,
 )
 from layauto_v2.domain.publication import (
     SnapshotDiagnosticError, validate_external_body_issues_structure,
@@ -32,12 +33,15 @@ from layauto_v2.domain.regions import RegionRef
 from layauto_v2.domain.results import EvidenceIssue
 from layauto_v2.domain.source_location import ref_from_location
 from layauto_v2.domain.terminal_relations import (
-    ROLES, SupportStatus, TerminalRef, TerminalRelation, TerminalTarget, validate_terminal_graph,
+    ROLES, SCOPE as TERMINAL_SCOPE, VERSION as TERMINAL_VERSION, SupportStatus, TerminalProblem,
+    TerminalRef, TerminalRelation, TerminalTarget, records as terminal_records_tuple, validate_terminal_graph,
 )
 from layauto_v2.state.annotation import AnnotationDraft, DRAFT_TYPES as ANNOTATION_TYPES
 from layauto_v2.state.local_connectivity import LocalConnectivityDraft
 from layauto_v2.tech.schema import SchemaError, validate_payload
-from .channel_identity import ChannelIdentityDraft, DRAFT_TYPES as CHANNEL_TYPES
+from .channel_identity import (
+    ChannelIdentityDraft, DRAFT_TYPES as CHANNEL_TYPES, build_channel_identity_draft,
+)
 
 
 class BodyProblem(ValueError):
@@ -1373,13 +1377,163 @@ def _expected_terminal_relations(
     return tuple(rows)
 
 
+@dataclass(frozen=True)
+class ExpectedStage2Bindings:
+    local: LocalConnectivityDraft
+    local_binding_id: str
+    local_ref_value: FrozenMap
+    geometry: FrozenMap
+    connectivity: FrozenMap
+    channel_binding_ref_value: FrozenMap
+    channel_observations: FrozenMap
+    annotation: AnnotationDraft
+    annotation_binding_id: str
+    annotation_binding_ref_value: FrozenMap
+    annotation_state: FrozenMap
+    terminal_binding_ref: TerminalRef
+
+
+def _expected_geometry_value(local: LocalConnectivityDraft) -> FrozenMap:
+    layout = local.effective.base.layout
+    effective = local.effective
+    regions = {region.ref.sha256: region for row in effective.records for region in row.regions}
+    regions.update((n.region.ref.sha256, n.region) for n in local.nodes)
+    return FrozenMap({
+        'top': layout.top,
+        'units': layout.units.to_value(),
+        'records': {r.id.sha256: r.to_value() for r in layout.records},
+        'effective_by_record': {
+            r.record_id.sha256: {
+                'operation': r.operation,
+                'contributors': tuple(c.sha256 for c in r.contributors),
+                'region_ids': tuple(region.ref.sha256 for region in r.regions),
+            }
+            for r in effective.records
+        },
+        'regions': {key: region.to_value() for key, region in regions.items()},
+        'pieces': {p.ref.sha256: p.to_value() for region in regions.values() for p in region.pieces},
+    })
+
+
+def _expected_connectivity_value(local: LocalConnectivityDraft) -> FrozenMap:
+    return FrozenMap({
+        'scope': local.binding.scope,
+        'operators': local.binding.consumed,
+        'binding_id': local.binding.ref.sha256,
+        'nodes': {n.ref.sha256: {'layer': n.layer, 'region_id': n.region.ref.sha256} for n in local.nodes},
+        'edges': {e.ref.sha256: e.to_value() for e in local.edges},
+        'components': {g.ref.sha256: tuple(m.sha256 for m in g.members) for g in local.components},
+        'enclosure': tuple(a.to_value() for a in local.audits),
+    })
+
+
+def _expected_annotation_value(annotation: AnnotationDraft, rules_source: SourceRef) -> FrozenMap:
+    return FrozenMap({
+        'validity': annotation.binding.validity,
+        'scope': annotation.binding.scope,
+        'binding_id': annotation.binding.ref.sha256,
+        'unknown_conductor_policy': 'suspect_conductor',
+        'rules_source': source_value(rules_source),
+        'targets': {
+            t.ref.sha256: {
+                'id': _dto_fields(t.target_id),
+                'node': t.node_ref.sha256,
+                'component': t.component_ref.sha256,
+                'source': source_value(t.source),
+            }
+            for t in annotation.targets
+        },
+        'fragments': {f.ref.sha256: _dto_fields(f) for f in annotation.fragments},
+        'evidence': {e.ref.sha256: _dto_fields(e) for e in annotation.evidence},
+        'matches': tuple(_dto_fields(m) for m in annotation.matches),
+        'coverage': tuple(_dto_fields(c) for c in annotation.coverage),
+        'classifications': tuple(_dto_fields(c) for c in annotation.classifications),
+        'components': tuple(_dto_fields(c) for c in annotation.components),
+        'issues': tuple(_dto_fields(i) for i in annotation.issues),
+    })
+
+
+def derive_stage2_bindings(
+    *,
+    local: LocalConnectivityDraft,
+    source_circuit: SemanticCircuitDraft,
+    channel_seeds: tuple[ChannelSeed, ...],
+    raw_net_evidence: tuple[NetEvidence, ...],
+    derived: EvidenceRecord,
+    body_evidence: EvidenceRecord,
+    capture_binding: FrozenMap,
+) -> ExpectedStage2Bindings:
+    """Recompute all Stage 2 binding references and derived tables from authenticated captured inputs."""
+    try:
+        checked_channel_seeds = terminal_records_tuple(channel_seeds, ChannelSeed, 'channel seeds')
+        checked_net_evidence = terminal_records_tuple(raw_net_evidence, NetEvidence, 'net evidence')
+        channel_draft = build_channel_identity_draft(local, source_circuit, checked_channel_seeds, derived)
+        if channel_draft.issues:
+            raise SnapshotDiagnosticError('authenticated Stage 2 inputs produce blocking channel issues')
+        annotation_draft = build_net_annotation_draft(
+            local, source_circuit, checked_net_evidence, derived, capture_binding
+        )
+        if annotation_draft.issues:
+            raise SnapshotDiagnosticError('authenticated Stage 2 inputs produce blocking annotation issues')
+        local_ref_val = local.ref.to_value()
+        terminal_binding_ref = TerminalRef(
+            'binding',
+            digest({
+                'schema': TERMINAL_VERSION,
+                'scope': TERMINAL_SCOPE,
+                'local_ref': local_ref_val,
+                'source_semantics': semantic_value(source_circuit),
+                'source_preservation': evidence_value(source_circuit.preservation),
+                'source_profile': source_circuit.profile_id,
+                'source_dialect': source_circuit.dialect,
+                'selected_source_cell': identity_value(source_circuit.selected_cell),
+                'channel_seeds': tuple(seed.to_value() for seed in checked_channel_seeds),
+                'net_evidence': tuple(seed.to_value() for seed in checked_net_evidence),
+                'derived': evidence_value(derived),
+                'body_evidence': evidence_value(body_evidence),
+                'capture_binding': capture_binding,
+            }),
+        )
+        return ExpectedStage2Bindings(
+            local=local,
+            local_binding_id=local.binding.ref.sha256,
+            local_ref_value=local_ref_val,
+            geometry=_expected_geometry_value(local),
+            connectivity=_expected_connectivity_value(local),
+            channel_binding_ref_value=channel_draft.binding_ref.to_value(),
+            channel_observations=channel_draft.to_value(),
+            annotation=annotation_draft,
+            annotation_binding_id=annotation_draft.binding.ref.sha256,
+            annotation_binding_ref_value=annotation_draft.binding.ref.to_value(),
+            annotation_state=_expected_annotation_value(annotation_draft, local.binding.rules.sources[0]),
+            terminal_binding_ref=terminal_binding_ref,
+        )
+    except SnapshotDiagnosticError:
+        raise
+    except (ChannelProblem, AnnotationProblem, BodyProblem, TerminalProblem, ValueError, TypeError, KeyError) as exc:
+        raise SnapshotDiagnosticError(f'authenticated Stage 2 binding reconstruction failed: {exc}') from exc
+
+
 def verify_candidate_body_diagnostics(candidate: ProposedInitialState) -> tuple[FrozenMap, ...]:
     """Verify full W014 diagnostics, physical object bindings and external issue completeness before freeze."""
     if sequence(candidate.channel_observations['issues']) or candidate.annotation.issues:
         raise SnapshotDiagnosticError('candidate retains blocking channel or net annotation issues')
+    expected_bindings = derive_stage2_bindings(
+        local=candidate.connectivity,
+        source_circuit=candidate.current,
+        channel_seeds=candidate.channel_seeds,
+        raw_net_evidence=candidate.raw_net_evidence,
+        derived=candidate.annotation.binding.derived,
+        body_evidence=candidate.body_evidence,
+        capture_binding=candidate.capture_binding,
+    )
+    if candidate.channel_observations != expected_bindings.channel_observations:
+        raise SnapshotDiagnosticError('candidate channel_observations differs from authenticated Stage 2 derivation')
+    if candidate.annotation != expected_bindings.annotation:
+        raise SnapshotDiagnosticError('candidate annotation differs from authenticated Stage 2 derivation')
     audit = audit_body_from_stage2_draft(
-        candidate.connectivity, candidate.current, candidate.channel_observations,
-        candidate.annotation, candidate.body_evidence, candidate.capture_binding,
+        candidate.connectivity, candidate.current, expected_bindings.channel_observations,
+        expected_bindings.annotation, candidate.body_evidence, candidate.capture_binding,
     )
     if not audit.local_verified or audit.blocking_issues:
         raise SnapshotDiagnosticError('candidate failed independent local body verification')
@@ -1420,31 +1574,30 @@ def verify_candidate_body_diagnostics(candidate: ProposedInitialState) -> tuple[
         if set(component_of_node) != set(node_info):
             raise SnapshotDiagnosticError('candidate local components omit local nodes')
 
-        channel_by_dev, active_by_chan = _channel_maps_from_observations(candidate.channel_observations)
+        channel_by_dev, active_by_chan = _channel_maps_from_observations(expected_bindings.channel_observations)
         topo_by_chan = _verify_channel_topology_against_graph(
             terminal_records=terminal_records,
             node_info=node_info,
             node_by_region=node_by_region,
             component_of_node=component_of_node,
-            channel_observations=candidate.channel_observations,
+            channel_observations=expected_bindings.channel_observations,
             active_by_channel_sha=active_by_chan,
         )
-        targets_by_node = {t.node_ref.sha256: t.ref for t in candidate.annotation.targets}
+        targets_by_node = {t.node_ref.sha256: t.ref for t in expected_bindings.annotation.targets}
         comp_summaries = {
             s.component_ref.sha256: (s.observed_net_ids, s.evidence_refs)
-            for s in candidate.annotation.components
+            for s in expected_bindings.annotation.components
         }
-        evidence_by_sha = {e.ref.sha256: e for e in candidate.annotation.evidence}
+        evidence_by_sha = {e.ref.sha256: e for e in expected_bindings.annotation.evidence}
         selected = next(cell for cell in candidate.current.cells if cell.id == candidate.current.selected_cell)
         if selected.devices:
             if not candidate.terminals:
                 raise SnapshotDiagnosticError('candidate terminal relations are empty for non-empty source cell')
-            binding_ref = candidate.terminals[0].target.binding_ref
             expected_relations = _expected_terminal_relations(
                 source_circuit=candidate.current,
-                binding_ref=binding_ref,
+                binding_ref=expected_bindings.terminal_binding_ref,
                 channel_by_device_key=channel_by_dev,
-                association_count=len(sequence(candidate.channel_observations['associations'])),
+                association_count=len(sequence(expected_bindings.channel_observations['associations'])),
                 topology_by_channel_sha=topo_by_chan,
                 all_node_shas=set(node_info),
                 all_comp_shas={c.ref.sha256 for c in candidate.connectivity.components},
@@ -1506,8 +1659,9 @@ def verify_snapshot_body_diagnostics(
     physical: EvidenceRecord,
     rules: EvidenceRecord,
     allowed_sources: set[tuple[Value, Value]],
+    expected_bindings: ExpectedStage2Bindings,
 ) -> tuple[FrozenMap, ...]:
-    """Recompute expected external issues and terminal physical-object bindings at readback."""
+    """Recompute expected external issues, Stage 2 bindings and terminal physical-object bindings at readback."""
     checks_map = mapping(state['checks'])
     actual_items = validate_external_body_issues_structure(checks_map, require_base_keys=True)
     try:
@@ -1517,6 +1671,8 @@ def verify_snapshot_body_diagnostics(
         if sequence(state['body_sources']) != expected_body_sources:
             raise SnapshotDiagnosticError('snapshot body_sources differs from authenticated body evidence roles')
         geometry = mapping(state['geometry'])
+        if geometry != expected_bindings.geometry:
+            raise SnapshotDiagnosticError('snapshot geometry differs from authenticated captured GDS and owners')
         units_map = mapping(geometry['units'])
         units = UnitBinding(
             mapping(units_map['contract']),
@@ -1569,6 +1725,8 @@ def verify_snapshot_body_diagnostics(
                 terminal_records[owner_sha] = (reg_ids[0], reg_ids[1], reg_ids[2], contribs)
 
         connectivity = mapping(state['connectivity'])
+        if connectivity != expected_bindings.connectivity:
+            raise SnapshotDiagnosticError('snapshot connectivity differs from authenticated local connectivity graph')
         nodes_map = mapping(connectivity['nodes'])
         nodes_by_owner_list: dict[str, list[FrozenMap]] = {}
         node_info: dict[str, tuple[str, str, str]] = {}
@@ -1614,6 +1772,10 @@ def verify_snapshot_body_diagnostics(
         annotation_map = mapping(state['annotation'])
         if sequence(channels_map['issues']) or sequence(annotation_map['issues']):
             raise SnapshotDiagnosticError('sealed snapshot retains blocking channel or annotation issues')
+        if channels_map != expected_bindings.channel_observations:
+            raise SnapshotDiagnosticError('snapshot channels differs from authenticated channel identity derivation')
+        if annotation_map != expected_bindings.annotation_state:
+            raise SnapshotDiagnosticError('snapshot annotation differs from authenticated net annotation derivation')
 
         channel_by_device_key, active_by_channel_sha = _channel_maps_from_observations(channels_map)
         topo_by_chan = _verify_channel_topology_against_graph(
@@ -1642,8 +1804,6 @@ def verify_snapshot_body_diagnostics(
             evidence_items.append(rebuilt_ev)
             evidence_by_sha[ev_sha] = rebuilt_ev
 
-        ann_binding_id = text(annotation_map['binding_id'])
-        ann_ref_val = AnnotationRef('binding', ann_binding_id).to_value()
         targets_by_node: dict[str, AnnotationRef] = {}
         targets_by_comp: dict[str, list[str]] = {text(c_key): [] for c_key in components_map}
         for t_key, t_item in mapping(annotation_map['targets']).items():
@@ -1656,7 +1816,7 @@ def verify_snapshot_body_diagnostics(
                 raise SnapshotDiagnosticError('snapshot annotation target node or component disagrees with local graph')
             t_id = mapping(t_row['id'])
             n_layer, _, n_owner = node_info[n_sha]
-            if (text(mapping(t_id['binding_ref'])['sha256']) != ann_binding_id
+            if (text(mapping(t_id['binding_ref'])['sha256']) != expected_bindings.annotation_binding_id
                     or text(t_id['layer']) != n_layer
                     or text(mapping(t_id['record_id'])['sha256']) != n_owner):
                 raise SnapshotDiagnosticError('snapshot annotation target identity disagrees with drawn owner')
@@ -1716,8 +1876,16 @@ def verify_snapshot_body_diagnostics(
 
         body_map = mapping(state['body'])
         body_binding = mapping(body_map['binding'])
-        if mapping(body_binding['annotation_binding_ref']) != ann_ref_val:
-            raise SnapshotDiagnosticError('snapshot body annotation_binding_ref disagrees with annotation binding_id')
+        if mapping(body_binding['local_ref']) != expected_bindings.local_ref_value:
+            raise SnapshotDiagnosticError('snapshot body local_ref differs from authenticated local connectivity ref')
+        if mapping(body_binding['channel_binding_ref']) != expected_bindings.channel_binding_ref_value:
+            raise SnapshotDiagnosticError(
+                'snapshot body channel_binding_ref differs from authenticated channel binding ref'
+            )
+        if mapping(body_binding['annotation_binding_ref']) != expected_bindings.annotation_binding_ref_value:
+            raise SnapshotDiagnosticError(
+                'snapshot body annotation_binding_ref differs from authenticated annotation binding ref'
+            )
 
         audit = _evaluate_body_core(
             layout_top=text(geometry['top']),
@@ -1738,9 +1906,9 @@ def verify_snapshot_body_diagnostics(
             rules=rules,
             body=body_evidence,
             allowed=allowed_sources,
-            local_ref_value=mapping(body_binding['local_ref']),
-            channel_binding_ref_value=mapping(body_binding['channel_binding_ref']),
-            annotation_binding_ref_value=ann_ref_val,
+            local_ref_value=expected_bindings.local_ref_value,
+            channel_binding_ref_value=expected_bindings.channel_binding_ref_value,
+            annotation_binding_ref_value=expected_bindings.annotation_binding_ref_value,
         )
     except SnapshotDiagnosticError:
         raise
@@ -1764,13 +1932,9 @@ def verify_snapshot_body_diagnostics(
         if selected.devices:
             if not terminals:
                 raise SnapshotDiagnosticError('snapshot terminals are empty for non-empty source cell')
-            raw_binding = mapping(mapping(terminals[0]['target'])['binding_ref'])
-            if text(raw_binding['kind']) != 'binding':
-                raise SnapshotDiagnosticError('snapshot terminal target lacks binding reference kind')
-            term_binding_ref = TerminalRef('binding', text(raw_binding['sha256']))
             expected_relations = _expected_terminal_relations(
                 source_circuit=source_circuit,
-                binding_ref=term_binding_ref,
+                binding_ref=expected_bindings.terminal_binding_ref,
                 channel_by_device_key=channel_by_device_key,
                 association_count=len(sequence(channels_map['associations'])),
                 topology_by_channel_sha=topo_by_chan,

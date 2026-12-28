@@ -1,5 +1,5 @@
 {
-  "source_revision": "9e2f7da123ffccc69140629b2ece945ae602133e",
+  "source_revision": "a917c6b3b0458f24baaa209a6374a4a250cd2274",
   "python": "3.12.16",
   "cases": [
     {
@@ -20,8 +20,8 @@
       "terminal": {
         "disposition": "reject",
         "record_status": "precontext_failure",
-        "record_ref": "run_record:w032-mapping_many_to_one:e21ab1a9667caf0fbfa4c87cd6a15796adf772ed13c8d6ad3cf84dfe99028f06",
-        "failure_ref": "stage_failure:w032-mapping_many_to_one:7db4e93d47ba321805708b791e77fb8d609b4441c3b1d1e262a2935a41aa116b",
+        "record_ref": "run_record:w032-mapping_many_to_one:cc2aedb1cda3182051a087db1732f28d8bbb82018cab4513ec21b3dd64756ad4",
+        "failure_ref": "stage_failure:w032-mapping_many_to_one:df87a3bf6dbfb8911ec50bc902b23c02a594af8db3276fe4f923238acc68b6de",
         "code": "UnsupportedDeviceCardinality",
         "stage": "stage2",
         "located": true,
@@ -30,11 +30,11 @@
       },
       "contract_matches": true,
       "checkpoint": {
-        "ref": "checkpoint:w032-mapping_many_to_one:fc3453ea8eac5751375c45fb2314430c7d6ef44ed312b06ebbcbf1a9b3c0d968",
+        "ref": "checkpoint:w032-mapping_many_to_one:4ecc7d845bfd47ea41ac65810639caa97afde8d314c376ff500c03bd8a214297",
         "outcome": "inputs_ready",
-        "tool_ref": "tool_run:w032-mapping_many_to_one:4f7b97c109c0ad2b6ed187e4ff3666a90e4c9f48790702d55613b3d4787f7369",
+        "tool_ref": "tool_run:w032-mapping_many_to_one:4c56d7620636199efdc97cc0ed142e00b6184c05b1f421d696c2542c4d2fb254",
         "tool_status": "completed",
-        "parse_ref": "parse:w032-mapping_many_to_one:f6395a4e0847cb7f49a61e1f2f4504143f41fd8d03da3bebabeb256fee758009",
+        "parse_ref": "parse:w032-mapping_many_to_one:c61997ec3d0ab64fdb50198ce5b0a14ad250c7015e349a3e56c17bc9148cfbf8",
         "parse_status": "success",
         "readable_evidence": [
           "config",
@@ -78,12 +78,12 @@
       "component_error": null,
       "phase": "terminal",
       "revision": 4,
-      "lineage_head": "state_head:w032-body_wrong_rail:b60f40cdfad5ae670180f690c8d5896ba6173f3d02fd8a67e303f7b3262c6f17",
+      "lineage_head": "state_head:w032-body_wrong_rail:b97941f91364ee12bb19efaa016977af7e32ae72783d60a70114d7f9615939ae",
       "terminal": {
         "disposition": "reject",
         "record_status": "sealed_no_publication",
-        "record_ref": "run_record:w032-body_wrong_rail:03317123e1a82fc098c96367a1801de1b95d45fe5a0d8f76a1cd6de540c68b23",
-        "failure_ref": "stage_failure:w032-body_wrong_rail:99c8be70e41642414d5782987e6441c30caab653c160a6d090ecd9cbdb135c47",
+        "record_ref": "run_record:w032-body_wrong_rail:1cc4ca332f1395d7c3c9ad46359b6ba43f3c0b8ffeb4b07dc5d08005d6716274",
+        "failure_ref": "stage_failure:w032-body_wrong_rail:53ecbd5d6fab79961a700733d0484655d20b900f082f0546fd80d8382ea5925b",
         "code": "BodyTargetRailMismatch",
         "stage": "stage5",
         "located": true,
@@ -92,11 +92,11 @@
       },
       "contract_matches": true,
       "checkpoint": {
-        "ref": "checkpoint:w032-body_wrong_rail:bc1c86c70205c90397ccdeff629ebfe2339a3df061000b11b20c0c147d4926b6",
+        "ref": "checkpoint:w032-body_wrong_rail:10cf6824adeba00fc43da734698aadd8827f3782cc813f93f1a3113ed5e3021e",
         "outcome": "inputs_ready",
-        "tool_ref": "tool_run:w032-body_wrong_rail:a88b481873ea294ad72aae8f06d828ca17efc2cdf939403f8d4c38ee4096fc9f",
+        "tool_ref": "tool_run:w032-body_wrong_rail:5bddf4e64f6ad050c9246390ef931583ea7be1cae072c0df60d1af2668c55674",
         "tool_status": "completed",
-        "parse_ref": "parse:w032-body_wrong_rail:b3295282bbcdc8d69955574bc8502dd7604776bfb73fe65d6ca9107b8429f16e",
+        "parse_ref": "parse:w032-body_wrong_rail:e6d6ba77faf0237695961948e282f063a236f3b35b03bb1be01bfbec7b804acd",
         "parse_status": "success",
         "readable_evidence": [
           "config",

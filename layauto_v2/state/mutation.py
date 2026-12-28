@@ -7,11 +7,13 @@ from dataclasses import dataclass, field
 from typing import Literal
 from weakref import ReferenceType, ref
 
+from layauto_v2.domain.channel_identity import ChannelSeed
 from layauto_v2.domain.circuit import SemanticCircuitDraft, TargetCircuit
 from layauto_v2.domain.codec import FrozenMap
 from layauto_v2.domain.evidence import EvidenceRecord
 from layauto_v2.domain.geometry import LayerPolicy
 from layauto_v2.domain.intent import TargetDifference
+from layauto_v2.domain.net_annotation import NetEvidence
 from layauto_v2.domain.terminal_relations import TerminalRelation
 from .annotation import AnnotationDraft
 from .discrete_occupancy import DiscreteOccupancy, LayerReport, ProjectionDiagnostic
@@ -62,6 +64,8 @@ class ProposedInitialState(ABC):
     connectivity: LocalConnectivityDraft
     annotation: AnnotationDraft
     terminals: tuple[TerminalRelation, ...]
+    channel_seeds: tuple[ChannelSeed, ...]
+    raw_net_evidence: tuple[NetEvidence, ...]
     channel_observations: FrozenMap
     body: FrozenMap
     body_evidence: EvidenceRecord
