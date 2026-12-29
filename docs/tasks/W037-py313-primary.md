@@ -69,17 +69,18 @@
 
 ## Review 结论（reviewer）
 
-- **复核结论**：**通过（Approved）** — 零阻塞缺陷（0 Critical / 0 High / 0 Medium / 0 Low），记录 3 条非阻塞说明性观察（O1–O3）。完整复核报告见 [W037/code-review.md](W037/code-review.md)。
-- **被审提交与身份**：分支 `codex/w037-py313-primary`，基线 `9532cb0e6fe6ab7be1eafe8335d3cceecbc38537`（与 `main@814a1fd` 产品/测试/配置树一致），被审执行提交 `bb47d4c985d2ba5a344cebbbdd6cdb5a8c771fa6`（tree `7dad479df27290b2294e9ebae793e47e2ec582e6`，`layauto_v2/` tree `ccc0650979cbb74bd06dea1b38627ab6ac31de44`）。非目标（`docs/current-work.md`、W035/W036、W038、W039、`legacy_mvp/`）均未触碰；`requires-python = ">=3.10"` 与 `mypy` `strict = true` / `python_version = "3.10"` 完整保留。
-- **Findings 摘要**：
-  - 阻塞项：无。
-  - 非阻塞观察：O1（`loop/../real.txt` 等由 `..` 词法抵消循环的路径在 3.10 与 3.13 上行为完全一致，均沿用既有 `Path.resolve(strict=False)` 语义）、O2（`_resolve()` 在 3.10–3.12 上对每个唯一 URI 多一次 `lstat` 遍历，已按 URI 缓存，开销可忽略）、O3（任务记录中 `test_w024:170`/`test_w027:74` 为修改前 `with pytest.raises` 行号，现为 `:171`/`:75`）。
+- **复核结论（Round 2 A4 — 取代已退回的 Round 1 `c156260`）**：**通过（Approved）** — 零阻塞缺陷（0 Critical / 0 High / 0 Medium / 0 Low），Round 1 合并前退回项 **R1**（Python 3.13 符号链接循环逃逸路径误接受）与 **R2**（同提交双解释器全量验证缺口）均已验证完全闭合；另记录 3 条非阻塞说明性观察（O1–O3）。完整复核报告见 [W037/code-review.md](W037/code-review.md)。
+- **被审提交与身份**：分支 `codex/w037-py313-primary`，基线 `9532cb0e6fe6ab7be1eafe8335d3cceecbc38537`（与 `main@814a1fd` 产品/测试/配置树一致），当前 `HEAD` 为 `947be56fc0387954cbd674bf190784b7d8fb6257`（根 tree `98fabee46409e3e374f5e35968551132d62fa817`），统一受测修复提交 `1c48610ed9123228459134a2cea59b28819e9d7c`（与 `HEAD` 共享同一 `layauto_v2/` tree `f5d887885ceaa89f74ecf1e3ff24bfddb3e6cc46`、`tests/` tree `73d719de87a04d93b1d0ded5b3ff5d63e6955689`、`pyproject.toml` blob `096197caca723b44e2adb2b46348685af968d3af`）。非目标（`docs/current-work.md`、W035/W036、W038、W039、`legacy_mvp/`）均零改动；`requires-python = ">=3.10"` 与 `mypy` `strict = true` / `python_version = "3.10"` 完整保留。
+- **R1 / R2 闭合与 Findings 摘要**：
+  - **R1 闭合**：`_resolve_posix()`（`layauto_v2/importers/reader.py:27-77`）基于 `os.lstat`/`os.readlink` 与活跃循环表 `seen` 在任何 `..` 折叠前即抛 `OSError(errno.ELOOP)`，且通过缓存已解析链接保证线性终止。独立 48 项对抗差分探针（41 `_resolve` 边界含 18 类循环逃逸、30 层 DAG、45 跳链、嵌套目录链接 + `..`、`/..`、`//`、`ENOTDIR`、`0o000` 权限、Unicode 等 + 7 项三入口及 `external_body` 循环逃逸）实测 Python 3.13.18 与 Python 3.10.22 **0 差异**，三公开入口（`read_inputs`/`prepare_inputs`/`analyze_cell`）一致以 `InvalidInputPath` 拒绝循环逃逸。
+  - **R2 闭合**：独立校验 `dual-full-evidence.tar.gz`（SHA-256 `a50b8cca67db034c9541f72e6feaf29c7a7f57c103a30ff38ce34e5fe12eada5`）并逐份解析全部 **411 份**分片原始 `.log` + `.json`（`py313/` 139 片 + `py310/` 272 片），全部绑定 `1c48610` 源码树、`dirty=""`、`rc=0`，两解释器均独立闭合 **2,307 唯一 PASSED + 8 subtests passed、0 failed/error/skipped**，与 `collection.tsv`（`efd8ed82...`）及 W031→W034→W037 增量（`2263 - 2 + 27 + 19 = 2307`）完全闭合。
+  - **阻塞项**：无。**非阻塞观察**：O1（[W037-py313-primary.md](W037-py313-primary.md) 方案段引用 `reader.py:451` 现位于 `:470-471`）、O2（非 POSIX 兜底保留 `Path.resolve`）、O3（`_resolve_posix` 延续历史 3.10 语义，不对无环长链设 40 跳上限、将 `0o000` 目录 `EACCES` 交由读取阶段报错）。
 - **验证分工与证据复用（按 [verification-reuse](../collaboration/rules.md#verification-reuse)）**：
-  - **本次独立实跑**：全量 diff、AST 三方 import 扫描（确认 `layauto_v2/` 仅依赖纯 Python `yaml.SafeLoader`）、39 条文档相对链接与锚点检查、`source.sha256`（392/392 OK）与 `pyyaml-6.0.5.sha256`（sdist + 18 文件 OK）、`py313-full-evidence.tar.gz` 151 份通过日志独立解析（2,297 唯一 PASSED + 8 subtests，0 失败/跳过，W031 2,263→2,288→2,297 增量闭合）；Python 3.13.18 & 3.10.22 双版本实时收集比对（2,297 项逐字节一致）、`mypy`（142 文件 0 错误）、定向 `pytest`（`test_w037_py313_compat` + `test_w006_boundaries` 11 项 + `test_w005_inputs` 5 项）、独立边界探针（24 种 `_resolve` 拓扑、`analyze_cell` 符号链接循环、`read_inputs` 权限与链接链、`dataclasses.replace` 异常类型与产品类声明）；`env -i` 裸 Python 3.13.18 A2 方案 2A 隔离复跑（`rc=0`、`stderr=0` 字节，输出与 `plan2a-summary.json` 逐字节一致）；Python 3.13.18 新鲜 wheel 构建与 `METADATA`/内容逐字节核验。
-  - **按身份采信**：基于 `bb47d4c` 与闭合 `source.sha256` / 原始日志归档，按身份采信 Python 3.13.18 全量 2,297 项其余未重跑分片、Python 3.10.22 受影响 534 项（+ 8 subtests）及双版本干净 wheel 冒烟日志。
-  - **未覆盖与限制**：未在 Python 3.10.22 跑全量 2,297 项（归合入 `main` 后 PM 阶段双全量）；运行于 Ubuntu 24.04 x86_64 glibc 2.39，不替代真实隔离服务器 OS/glibc/PDK 实测。
-  - **补跑触发条件**：合入前改动 `layauto_v2/`、`tests/`、`pyproject.toml` 或依赖版本时补跑受影响测试、双版本 `mypy`/构建与 A2 探针；合入 `main` 时在集成提交执行 3.13 + 3.10 双全量。
-- **下一步**：交 PM 验收并安排合入 `main` 及后续阶段双解释器全量集成验证。
+  - **本次独立实跑**：全量 diff（`9532cb0..947be56`）、AST 162 文件三方依赖扫描（确认仅 `layauto_v2/importers/config.py:7-11` 导入 `yaml`）、42 条文档相对链接与锚点检查、`source.sha256`（392/392 OK）与 `pyyaml-6.0.5.sha256`（sdist + 18 文件 OK）；`dual-full-evidence.tar.gz` 全部 411 份分片原始日志与元数据独立解析及 W031 基线比对；Python 3.13.18 & 3.10.22 双版本实时 `pytest --collect-only` 逐字节比对（2,307 项）、`mypy`（142 文件 0 错误）、定向 `pytest`（`test_w037_py313_compat` 19 + `test_w005_inputs` 71 + `test_w006_boundaries` 2 = 92 passed/版本）、48 项独立对抗差分探针（`0` 差异）；`env -i` 裸 Python 3.13.18 A2 方案 2A 实时隔离复跑（`rc=0`、`stderr=0` 字节，stdout 与 `plan2a-summary.json` 逐字节一致）；Python 3.13.18 新鲜 `python -m build` 与 wheel `METADATA`/内容核验。
+  - **按身份采信**：基于 `1c48610` 与 `HEAD@947be56` 共享同一源码/测试/配置树哈希（`source.sha256` 392/392 闭合）及独立解析通过的 411 份原始日志，按身份采信 Python 3.13.18 与 Python 3.10.22 双全量 2,307 项（+ 8 subtests）其余未重跑分片，以及归档内双版本干净 wheel 安装后 `W034/installed_smoke.py` 冒烟结果。
+  - **未覆盖与限制**：运行于 Ubuntu 24.04 x86_64 glibc 2.39，不替代真实隔离服务器 OS/glibc/PDK/Calibre/Virtuoso 实测；非 POSIX 兜底路径未在非 POSIX 操作系统上实测。
+  - **补跑触发条件**：合入前改动 `layauto_v2/`、`tests/`、`pyproject.toml` 或依赖版本时补跑受影响测试、双版本 `mypy`/构建与 A2 探针（改动共享路径解析基础时须同提交补跑双全量）；合入 `main` 若产生非快进合并或与并行分支组合变化，在最终合并提交上按规则执行双解释器集成验证。
+- **下一步**：交 PM 验收并推进合入 `main`。
 
 ## PM 验收与交接（PM）
 
