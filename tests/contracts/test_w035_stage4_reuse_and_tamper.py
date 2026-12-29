@@ -489,7 +489,7 @@ def test_cr1_and_r2_01_snapshot_object_and_binding_tamper_never_closes_no_change
     #    (d) Zeroing annotation.binding_id + targets[*].id.binding_ref + body.binding.annotation_binding_ref.
     #    Recomputing snapshot/event/head/context digests must NEVER close as no_change.
     from shutil import copytree
-    from layauto_v2.derive.body_relations import derive_stage2_bindings
+    from layauto_v2.derive.body_relations import expected_terminal_binding_ref
     from layauto_v2.domain.evidence import EvidenceRecord
     from layauto_v2.importers.config import load_document
 
@@ -522,22 +522,14 @@ def test_cr1_and_r2_01_snapshot_object_and_binding_tamper_never_closes_no_change
         NetEvidence(s.semantic_id, s.query_key, s.record, enc_nets[s.query_key].provenance)
         for s in enc_facts.net_seeds
     )
-    normal_expected = pipeline._expected_stage2_bindings_for_snapshot(
-        repo,
-        current_run_id='normal-cr1-tamper',
-        current_attempt=cr1_attempt,
-        checkpoint=repo.read(cr1_ctx.checkpoint_ref),
-        tool=repo.read(repo.read(cr1_ctx.checkpoint_ref).tool_ref),
-        snapshot=normal_snap,
-        origin_checkpoint=repo.read(normal_snap.checkpoint_ref),
-    )
     enc_body_src = next(s for s in enc_tool.sources if s.uri == 'body/context.json')
     enc_gds_src = next(s for s in enc_tool.sources if s.uri == 'source.gds')
     enc_derived_src = next(s for s in enc_tool.sources if s.uri == enc_cp.ready_value['tech_bundle']['owners']['derived']['path'])
     enc_derived_ev = EvidenceRecord('derived', load_document(enc_derived_src), (enc_derived_src.ref(),))
     enc_body_ev = EvidenceRecord('body', load_document(enc_body_src), (enc_body_src.ref(), enc_gds_src.ref()))
-    enc_expected = derive_stage2_bindings(
-        local=normal_expected.local,  # identical source.gds and tech owners between normal and body_enclosure
+    enc_term_binding_ref = expected_terminal_binding_ref(
+        # identical source.gds and tech owners between normal and body_enclosure
+        local_ref_value=normal_snap.state['body']['binding']['local_ref'],
         source_circuit=enc_facts.source,
         channel_seeds=enc_cseeds,
         raw_net_evidence=enc_nevs,
@@ -547,7 +539,7 @@ def test_cr1_and_r2_01_snapshot_object_and_binding_tamper_never_closes_no_change
     )
     real_enc_term_binding = FrozenMap({
         'kind': 'binding',
-        'sha256': enc_expected.terminal_binding_ref.sha256,
+        'sha256': enc_term_binding_ref.sha256,
     })
     assert real_enc_term_binding != orig_terms[0]['target']['binding_ref']
 
@@ -627,12 +619,32 @@ def test_cr1_and_r2_01_snapshot_object_and_binding_tamper_never_closes_no_change
         }),
     })
 
+    # 7. R3-01: Replacing BTAP_N's policy.source in snapshot.state['layers'] with BTAP_P's source
+    #    on a clean normal snapshot must NEVER close as no_change, and direct check_rules must also reject T05.
+    orig_layers = normal_snap.state['layers']
+    btap_p_policy_src = orig_layers['BTAP_P']['policy']['source']
+    assert btap_p_policy_src != orig_layers['BTAP_N']['policy']['source']
+    r3_01_tampered_layers_state = FrozenMap({
+        **dict(normal_snap.state),
+        'layers': FrozenMap({
+            **dict(orig_layers),
+            'BTAP_N': FrozenMap({
+                **dict(orig_layers['BTAP_N']),
+                'policy': FrozenMap({
+                    **dict(orig_layers['BTAP_N']['policy']),
+                    'source': btap_p_policy_src,
+                }),
+            }),
+        }),
+    })
+
     for r2_idx, r2_bad_state in enumerate((
         r2_01_zero_body_channel_state,
         r2_01_synced_zero_channel_state,
         r2_01_foreign_terminal_binding_state,
         r2_01_zero_local_binding_state,
         r2_01_zero_ann_binding_state,
+        r3_01_tampered_layers_state,
     )):
         b_snap, b_snap_ref, b_ev, b_ev_ref, b_head, b_head_ref = _replace_snapshot_in_repo(
             repo, normal_ctx.head_ref, r2_bad_state
@@ -683,4 +695,150 @@ def test_cr1_and_r2_01_snapshot_object_and_binding_tamper_never_closes_no_change
             with pytest.raises(ExportError) as r2_exp:
                 pipeline.export_core_artifacts(repo, 'normal-cr1-tamper', f'r2-01-no-export-{r2_idx}')
             assert r2_exp.value.code == 'RunNotExportable'
+
+    # Defense-in-depth for R3-01: direct check_rules on the BTAP_N->BTAP_P tampered snapshot rejects T05.
+    r3_snap, r3_snap_ref, _, _, _, r3_head_ref = _replace_snapshot_in_repo(
+        repo, normal_ctx.head_ref, r3_01_tampered_layers_state
+    )
+    r3_direct_view = ConstraintContext._published(
+        replace(real_normal_view.version, head_ref=r3_head_ref, snapshot_ref=r3_snap_ref),
+        r3_snap,
+        real_normal_view.catalog,
+        real_normal_view.physical,
+        real_normal_view.inputs,
+        real_normal_view.source_circuit,
+        real_normal_view.target,
+        real_normal_view.eco_commits,
+    )
+    r3_direct_report = constraints.check_rules(r3_direct_view)
+    assert not r3_direct_report.all_required_passed
+    t05 = r3_direct_report.for_rule('T05.contact_enclosure')
+    assert t05.status == 'indeterminate' and t05.policy_action == 'indeterminate_then_reject'
+    assert t05.issue is not None and t05.issue.code == 'InvalidSnapshotOperand'
+
+    # 8. R3-02: Bad tech/formats.json binding must consistently raise BindingConflict BOTH before
+    #    and after opening the clean normal snapshot (no global binding cache bypass).
+    from layauto_v2.domain.codec import digest
+
+    formats_uri = real_normal_view.inputs['tech_bundle']['owners']['formats']['path']
+    bad_sources = dict(normal_snap.binding['sources'])
+    assert formats_uri in bad_sources
+    bad_sources[formats_uri] = zero_sha
+    bad_binding = FrozenMap({**dict(normal_snap.binding), 'sources': FrozenMap(bad_sources)})
+    bad_fmt_snap = replace(normal_snap, binding=bad_binding)
+    bad_fmt_snap_ref = content_ref(bad_fmt_snap)
+    orig_normal_head = repo.read(normal_ctx.head_ref)
+    bad_fmt_ev = replace(repo.read(orig_normal_head.event_ref), snapshot_ref=bad_fmt_snap_ref)
+    bad_fmt_ev_ref = content_ref(bad_fmt_ev)
+    bad_fmt_head = replace(orig_normal_head, snapshot_ref=bad_fmt_snap_ref, event_ref=bad_fmt_ev_ref)
+    bad_fmt_head_ref = content_ref(bad_fmt_head)
+    bad_fmt_sealed = replace(cr1_ctx, head_ref=bad_fmt_head_ref, binding_digest=digest(bad_binding))
+    bad_fmt_sealed_ref = content_ref(bad_fmt_sealed)
+    bad_fmt_attempt = replace(cr1_attempt, context_ref=bad_fmt_sealed_ref)
+    bad_fmt_attempt_ref = content_ref(bad_fmt_attempt)
+    bad_fmt_extra = (
+        (bad_fmt_snap_ref, encode_record(bad_fmt_snap)),
+        (bad_fmt_ev_ref, encode_record(bad_fmt_ev)),
+        (bad_fmt_head_ref, encode_record(bad_fmt_head)),
+        (bad_fmt_sealed_ref, encode_record(bad_fmt_sealed)),
+        (bad_fmt_attempt_ref, encode_record(bad_fmt_attempt)),
+    )
+    bad_fmt_attempts = dict(repo._root.attempts)
+    bad_fmt_attempts['normal-cr1-tamper'] = bad_fmt_attempt_ref
+    bad_fmt_heads = dict(repo._root.heads)
+    bad_fmt_heads['normal-lineage'] = bad_fmt_head_ref
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            repo,
+            '_root',
+            replace(
+                repo._root,
+                attempts=tuple(bad_fmt_attempts.items()),
+                heads=tuple(bad_fmt_heads.items()),
+                contents=repo._root.contents + bad_fmt_extra,
+            ),
+        )
+        with pytest.raises(RepositoryConflict) as first_bad:
+            pipeline.open_constraint_context(repo, 'normal-cr1-tamper', bad_fmt_sealed_ref)
+        assert first_bad.value.code == 'BindingConflict'
+
+    # Open the clean normal snapshot in between.
+    clean_view_again = pipeline.open_constraint_context(repo, 'normal-cr1-tamper', cr1_attempt.context_ref)
+    assert clean_view_again.snapshot == normal_snap
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            repo,
+            '_root',
+            replace(
+                repo._root,
+                attempts=tuple(bad_fmt_attempts.items()),
+                heads=tuple(bad_fmt_heads.items()),
+                contents=repo._root.contents + bad_fmt_extra,
+            ),
+        )
+        with pytest.raises(RepositoryConflict) as second_bad:
+            pipeline.open_constraint_context(repo, 'normal-cr1-tamper', bad_fmt_sealed_ref)
+        assert second_bad.value.code == 'BindingConflict'
+
+    # 9. R3-03: Stage 3 open_constraint_context and Stage 4/5 preparation MUST NOT rebuild Stage 2
+    #    layout, partition, occupancy, effective regions, connectivity, channel or annotation drafts.
+    import ast
+    from pathlib import Path
+    import layauto_v2.annotation.net_regions as net_regions_mod
+    import layauto_v2.derive.channel_identity as channel_id_mod
+    import layauto_v2.state.coordinate as coord_mod
+    import layauto_v2.state.layout_store as layout_mod
+    import layauto_v2.state.local_connectivity as local_conn_mod
+    import layauto_v2.state.occupancy as occ_mod
+    import layauto_v2.state.regions as regions_mod
+
+    def _forbid_stage2_rebuild(*args, **kwargs):
+        raise AssertionError('Stage 3 must not rebuild Stage 2 layout/partition/occupancy/connectivity state')
+
+    with monkeypatch.context() as mp:
+        mp.setattr(layout_mod, 'build_layout', _forbid_stage2_rebuild)
+        mp.setattr(coord_mod, 'build_partition', _forbid_stage2_rebuild)
+        mp.setattr(occ_mod, 'build_occupancy', _forbid_stage2_rebuild)
+        mp.setattr(regions_mod, 'build_effective_draft', _forbid_stage2_rebuild)
+        mp.setattr(local_conn_mod, 'build_local_connectivity_draft', _forbid_stage2_rebuild)
+        mp.setattr(channel_id_mod, 'build_channel_identity_draft', _forbid_stage2_rebuild)
+        mp.setattr(net_regions_mod, 'build_net_annotation_draft', _forbid_stage2_rebuild)
+
+        opened_no_rebuild = pipeline.open_constraint_context(repo, 'normal-cr1-tamper', cr1_attempt.context_ref)
+        assert opened_no_rebuild.snapshot == normal_snap
+        prep_req = Stage5Request(
+            'normal-cr1-tamper', 'normal-lineage', cr1_attempt.revision, cr1_attempt.context_ref,
+            cr1_ctx.head_ref, 'r3-03-no-rebuild-prep',
+        )
+        prepared_no_rebuild = pipeline.prepare_stage5(repo, prep_req)
+        assert not prepared_no_rebuild.planning.issues
+        assert prepared_no_rebuild.rules is not None and not prepared_no_rebuild.rules.issues
+
+    # Static AST guard: pipeline.py Stage 3 helpers must not import Stage 2 state builders or keep a binding cache.
+    pipeline_src = Path(pipeline.__file__).read_text(encoding='utf-8')
+    assert '_STAGE2_BINDING_CACHE' not in pipeline_src
+    tree = ast.parse(pipeline_src)
+    stage3_funcs = {
+        node.name: node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef)
+        and node.name in ('open_constraint_context', '_authenticated_capture_facts_for_snapshot')
+    }
+    assert set(stage3_funcs) == {'open_constraint_context', '_authenticated_capture_facts_for_snapshot'}
+    forbidden_modules = (
+        'layauto_v2.state.layout_store',
+        'layauto_v2.state.coordinate',
+        'layauto_v2.state.occupancy',
+        'layauto_v2.state.regions',
+        'layauto_v2.state.local_connectivity',
+    )
+    for fn_name, fn_node in stage3_funcs.items():
+        for child in ast.walk(fn_node):
+            if isinstance(child, ast.ImportFrom) and child.module is not None:
+                assert not child.module.startswith(forbidden_modules), (fn_name, child.module)
+            if isinstance(child, ast.Import):
+                for alias in child.names:
+                    assert not alias.name.startswith(forbidden_modules), (fn_name, alias.name)
+
 

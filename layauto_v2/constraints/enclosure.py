@@ -27,13 +27,28 @@ class ConnectorPair:
 def _pairs(context: ConstraintContext, rule: RuleRecord) -> dict[str, ConnectorPair]:
     result = {}
     with _at(context, '/layers'):
-        for layer, row in mapping(context.snapshot.state['layers']).items():
+        drawn_uri = text(mapping(mapping(mapping(context.inputs['tech_bundle'])['owners'])['drawn'])['path'])
+        drawn_sha = text(mapping(context.snapshot.binding['sources'])[drawn_uri])
+        drawn_rows = tuple(
+            mapping(row) for row in sequence(mapping(mapping(context.inputs['tech'])['drawn'])['layers'])
+        )
+        expected_by_name = {
+            text(row['name']): (row, SourceRef(drawn_uri, drawn_sha, field=f'/layers/{idx}'))
+            for idx, row in enumerate(drawn_rows)
+        }
+        snapshot_layers = mapping(context.snapshot.state['layers'])
+        if set(snapshot_layers) != set(expected_by_name):
+            raise ValueError('snapshot layer set disagrees with bound drawn owner')
+        for layer, row in snapshot_layers.items():
             policy = mapping(mapping(row)['policy'])
             declaration = mapping(policy['declaration'])
+            source = ref_from_location(mapping(policy['source']))
+            expected_declaration, expected_source = expected_by_name[layer]
+            if declaration != expected_declaration or source != expected_source:
+                raise ValueError(f'snapshot layer {layer} policy or source disagrees with bound drawn owner')
             if declaration.get('enclosure_rule') != rule.id:
                 continue
             first, second = sequence(declaration['electrical_connects'])
-            source = ref_from_location(mapping(policy['source']))
             result[layer] = ConnectorPair((text(first), text(second)), declaration['role'] == 'body_contact',
                                           replace(source, field=f'{source.field}/electrical_connects'))
     return result

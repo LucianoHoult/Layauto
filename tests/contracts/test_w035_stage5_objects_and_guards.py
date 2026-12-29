@@ -503,6 +503,8 @@ def test_v2_01_stage5_enclosure_objects_cr3_and_r2_02_btap_source(tmp_path, monk
     r2_t05_audit = repo.read(r2_t05_rec.rule_ref)
     assert [i.code for i in r2_t05_audit.issues] == [
         'RuleViolation',
+        'InconsistentRuleResult',
+        'InconsistentRuleResult',
         'BodyTapEnclosureFailure',
         'InconsistentExternalBodyAudit',
     ]

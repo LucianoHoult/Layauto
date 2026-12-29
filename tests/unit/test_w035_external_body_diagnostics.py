@@ -912,3 +912,153 @@ def test_r2_02_freeze_rule_audit_verifies_exact_object_sources_against_snapshot_
             'RuleViolation', 'BodyTargetRailMismatch', 'InconsistentExternalBodyAudit',
         ]
 
+
+def test_r3_01_freeze_rule_audit_rejects_shared_tampered_layer_source_against_drawn_owner():
+    """R3-01: Even if snapshot_state['layers']['BTAP_N'] AND T05 observations share BTAP_P's source,
+    freeze_rule_audit(drawn=...) rejects both clean-pass and violating reports against the bound drawn owner."""
+    from dataclasses import replace
+    from fractions import Fraction
+    from layauto_v2.constraints.drc_context import CheckedVersion
+    from layauto_v2.constraints.result import Observation, RuleCheck, RuleReport
+    from layauto_v2.domain.evidence import EvidenceRecord, SourceFile
+    from layauto_v2.domain.geometry import source_value
+    from layauto_v2.domain.publication import AuditBinding, ContentRef
+    from layauto_v2.importers.config import load_document
+    from layauto_v2.tech.rules import RuleCatalog
+
+    parsed = read_inputs(FIXTURE / 'site_config.yaml')
+    rules_doc = parsed.value['tech']['rules']
+    drawn_doc = parsed.value['tech']['drawn']
+    drawn_uri = parsed.value['tech_bundle']['owners']['drawn']['path']
+    drawn_src = next(s for s in parsed.sources if s.uri == drawn_uri)
+    drawn_owner = EvidenceRecord('drawn', drawn_doc, (drawn_src.ref(),))
+    catalog = RuleCatalog.from_owner(rules_doc, SourceRef('tech/rules.yaml', 'a' * 64))
+    ref = lambda kind: ContentRef(kind, 'r3-01-unit', 'b' * 64)
+    version = CheckedVersion(ref('sealed_context'), ref('checkpoint'), ref('tool_run'), ref('state_head'),
+                             ref('snapshot'), ref('checkpoint'), 1)
+    binding = AuditBinding(ref('sealed_context'), ref('target_intent'), ref('state_head'), ref('snapshot'))
+
+    btap_n_idx, btap_n_decl = next((i, r) for i, r in enumerate(drawn_doc['layers']) if r['name'] == 'BTAP_N')
+    btap_p_idx, btap_p_decl = next((i, r) for i, r in enumerate(drawn_doc['layers']) if r['name'] == 'BTAP_P')
+    btap_n_policy_src = SourceRef(drawn_uri, drawn_src.sha256, field=f'/layers/{btap_n_idx}')
+    btap_p_policy_src = SourceRef(drawn_uri, drawn_src.sha256, field=f'/layers/{btap_p_idx}')
+    btap_n_pair_src = SourceRef(drawn_uri, drawn_src.sha256, field=f'/layers/{btap_n_idx}/electrical_connects')
+    btap_p_pair_src = SourceRef(drawn_uri, drawn_src.sha256, field=f'/layers/{btap_p_idx}/electrical_connects')
+
+    body_sha = 'c' * 64
+    phys_sha = 'd' * 64
+    tn_src = SourceRef('body/context.json', body_sha, field='/shapes/4')
+    bn_src = SourceRef('body/context.json', body_sha, field='/shapes/0')
+    mn_src = SourceRef('body/context.json', body_sha, field='/shapes/2')
+    param_src = next(r for r in catalog.rules if r.id == 'T05.contact_enclosure').location('parameters/enclosure_nm')
+    op_src = SourceRef('tech/physical.json', phys_sha, field='/operators/body_context~12')
+
+    # Tampered snapshot_state where BTAP_N's policy.source is overwritten with BTAP_P's /layers/<idx>.
+    tampered_layers = FrozenMap({
+        'BTAP_N': FrozenMap({'policy': FrozenMap({'declaration': btap_n_decl, 'source': source_value(btap_p_policy_src)})}),
+        'BTAP_P': FrozenMap({'policy': FrozenMap({'declaration': btap_p_decl, 'source': source_value(btap_p_policy_src)})}),
+    })
+    clean_layers = FrozenMap({
+        'BTAP_N': FrozenMap({'policy': FrozenMap({'declaration': btap_n_decl, 'source': source_value(btap_n_policy_src)})}),
+        'BTAP_P': FrozenMap({'policy': FrozenMap({'declaration': btap_p_decl, 'source': source_value(btap_p_policy_src)})}),
+    })
+
+    # 1. Clean normal pass report where T05 shares the tampered BTAP_P source for BTAP_N:
+    good_pass_obs = Observation(
+        'external_enclosure',
+        ('TN.ext', 'BN.ext'),
+        'pass',
+        FrozenMap({
+            'connector_layer': 'BTAP_N', 'side_layer': 'BODY_N', 'side': 'body',
+            'candidate_ids': ('BN.ext',),
+            'margins_nm': (Fraction(1), Fraction(2), Fraction(17), Fraction(3)),
+            'threshold_nm': 1,
+            'connector_bbox_nm': (Fraction(-24), Fraction(20), Fraction(-20), Fraction(30)),
+            'conductor_bbox_nm': (Fraction(-25), Fraction(18), Fraction(-3), Fraction(33)),
+        }),
+        (tn_src, bn_src, btap_n_pair_src, param_src, op_src),
+    )
+    tampered_pass_obs = replace(good_pass_obs, sources=(tn_src, bn_src, btap_p_pair_src, param_src, op_src))
+
+    clean_checks = tuple(
+        RuleCheck(rule, 'pass', observations=(good_pass_obs,)) if rule.id == 'T05.contact_enclosure'
+        else RuleCheck(rule, 'pass')
+        for rule in catalog.rules
+    )
+    clean_audit = freeze_rule_audit(
+        binding, RuleReport(version, catalog, clean_checks),
+        snapshot_state=FrozenMap({'layers': clean_layers}), drawn=drawn_owner,
+    )
+    assert clean_audit.issues == ()
+
+    tampered_pass_checks = tuple(
+        RuleCheck(rule, 'pass', observations=(tampered_pass_obs,)) if rule.id == 'T05.contact_enclosure'
+        else RuleCheck(rule, 'pass')
+        for rule in catalog.rules
+    )
+    tampered_pass_audit = freeze_rule_audit(
+        binding, RuleReport(version, catalog, tampered_pass_checks),
+        snapshot_state=FrozenMap({'layers': tampered_layers}), drawn=drawn_owner,
+    )
+    assert [i.code for i in tampered_pass_audit.issues] == ['InconsistentRuleResult']
+
+    # 2. Violating report where BOTH snapshot_state['layers']['BTAP_N'] AND T05 observations share BTAP_P's source:
+    shapes = (
+        FrozenMap({'id': 'BN.ext', 'layer': 'BODY_N', 'bbox': (Fraction(-25), Fraction(18), Fraction(-3), Fraction(33))}),
+        FrozenMap({'id': 'BP.ext', 'layer': 'BODY_P', 'bbox': (Fraction(-25), Fraction(40), Fraction(-3), Fraction(55))}),
+        FrozenMap({'id': 'MN.ext', 'layer': 'M1', 'bbox': (Fraction(-25), Fraction(20), Fraction(-3), Fraction(31))}),
+        FrozenMap({'id': 'MP.ext', 'layer': 'M1', 'bbox': (Fraction(-25), Fraction(42), Fraction(-3), Fraction(53))}),
+        FrozenMap({'id': 'TN.ext', 'layer': 'BTAP_N', 'bbox': (Fraction(-24), Fraction(20), Fraction(-20), Fraction(30))}),
+    )
+    tampered_viol_state = FrozenMap({
+        'layers': tampered_layers,
+        'body': FrozenMap({
+            'binding': FrozenMap({
+                'body_evidence': FrozenMap({
+                    'payload': FrozenMap({'shapes': shapes}),
+                    'sources': (source_value(SourceRef('body/context.json', body_sha)),
+                                source_value(SourceRef('source.gds', 'e' * 64))),
+                }),
+                'physical': FrozenMap({'sources': (source_value(SourceRef('tech/physical.json', phys_sha)),)}),
+            }),
+            'tap_audits': (FrozenMap({
+                'tap_id': 'TN.ext', 'layer': 'BTAP_N', 'threshold_nm': 1,
+                'body_margins_nm': (Fraction(1), Fraction(2), Fraction(17), Fraction(3)),
+                'rail_margins_nm': (Fraction(1), Fraction(0), Fraction(17), Fraction(1)),
+            }),),
+        }),
+    })
+    tap_issue = _sample_item(
+        0, check='external_tap_enclosure', code='BodyTapEnclosureFailure', field='/shapes/4',
+        object_ids=('TN.ext', 'BN.ext', 'MN.ext'), device_ids=('MN0',), association_indices=(0,),
+        tap_id='TN.ext', path_objects=None,
+    )
+    tap_issue = FrozenMap({**dict(tap_issue), 'source': source_value(tn_src)})
+    tampered_viol_obs = Observation(
+        'external_enclosure',
+        ('TN.ext', 'MN.ext'),
+        'violation',
+        FrozenMap({
+            'connector_layer': 'BTAP_N', 'side_layer': 'M1', 'side': 'rail',
+            'candidate_ids': ('MN.ext',),
+            'margins_nm': (Fraction(1), Fraction(0), Fraction(17), Fraction(1)),
+            'threshold_nm': 1,
+            'connector_bbox_nm': shapes[4]['bbox'],
+            'conductor_bbox_nm': shapes[2]['bbox'],
+        }),
+        (tn_src, mn_src, btap_p_pair_src, param_src, op_src),
+    )
+    tampered_viol_checks = tuple(
+        RuleCheck(rule, 'violation', observations=(tampered_pass_obs, tampered_viol_obs))
+        if rule.id == 'T05.contact_enclosure' else RuleCheck(rule, 'pass')
+        for rule in catalog.rules
+    )
+    tampered_viol_audit = freeze_rule_audit(
+        binding, RuleReport(version, catalog, tampered_viol_checks),
+        external_body_issues=(tap_issue,), snapshot_state=tampered_viol_state, drawn=drawn_owner,
+    )
+    codes = [i.code for i in tampered_viol_audit.issues]
+    assert 'InconsistentRuleResult' in codes
+    assert 'InconsistentExternalBodyAudit' in codes
+
+

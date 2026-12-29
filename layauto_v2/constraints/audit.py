@@ -8,7 +8,7 @@ from fractions import Fraction
 from itertools import combinations
 
 from layauto_v2.domain.codec import FrozenMap
-from layauto_v2.domain.evidence import SourceRef
+from layauto_v2.domain.evidence import EvidenceRecord, SourceRef
 from layauto_v2.domain.geometry import integer, mapping, sequence, source_value, text
 from layauto_v2.domain.policy import BODY, CONTACT_ENCLOSURE, LI_SPACING, M1_SPACING, REQUIRED_M1_RULES
 from layauto_v2.domain.publication import (
@@ -242,11 +242,79 @@ def _expected_net_query_sources(annotation_state: FrozenMap, evidence_refs: obje
     return tuple(dict.fromkeys(sources))
 
 
+def _drawn_connector_pair_sources(
+    drawn: EvidenceRecord,
+) -> dict[str, tuple[FrozenMap, SourceRef, SourceRef]]:
+    if type(drawn) is not EvidenceRecord or drawn.kind != 'drawn' or len(drawn.sources) != 1:
+        raise ValueError('expected single-source drawn owner')
+    drawn_src = drawn.sources[0]
+    result: dict[str, tuple[FrozenMap, SourceRef, SourceRef]] = {}
+    for idx, raw_row in enumerate(sequence(drawn.payload['layers'])):
+        row = mapping(raw_row)
+        if row.get('enclosure_rule') != CONTACT_ENCLOSURE:
+            continue
+        name = text(row['name'])
+        if name in result:
+            raise ValueError(f'duplicate drawn connector layer: {name}')
+        policy_src = SourceRef(drawn_src.uri, drawn_src.sha256, field=f'/layers/{idx}')
+        pair_src = replace(policy_src, field=f'/layers/{idx}/electrical_connects')
+        result[name] = (row, policy_src, pair_src)
+    return result
+
+
+def _enclosure_drawn_source_issues(
+    check: RuleCheck,
+    drawn: EvidenceRecord,
+    snapshot_state: FrozenMap | None = None,
+) -> Iterator[AuditIssue]:
+    if check.rule.id != CONTACT_ENCLOSURE or check.issue is not None or not isinstance(check.rule, RuleRecord):
+        return
+    try:
+        drawn_pairs = _drawn_connector_pair_sources(drawn)
+        layers_map = None if snapshot_state is None else mapping(snapshot_state['layers'])
+    except (KeyError, ValueError, TypeError):
+        yield AuditIssue(
+            'InconsistentRuleResult',
+            f'{CONTACT_ENCLOSURE}: invalid bound drawn owner for connector source audit',
+            (check.rule.source,),
+        )
+        return
+    for obs in check.observations:
+        if obs.kind not in ('local_enclosure', 'external_enclosure'):
+            continue
+        conn_layer = obs.facts.get('connector_layer')
+        if type(conn_layer) is not str or conn_layer not in drawn_pairs:
+            yield AuditIssue(
+                'InconsistentRuleResult',
+                f'{CONTACT_ENCLOSURE}: observation connector layer {conn_layer!r} is absent from bound drawn owner',
+                tuple(dict.fromkeys((check.rule.source, *obs.sources))),
+            )
+            continue
+        exp_decl, exp_policy_src, exp_pair_src = drawn_pairs[conn_layer]
+        pair_mismatch = len(obs.sources) < 3 or obs.sources[2] != exp_pair_src
+        layer_mismatch = False
+        if layers_map is not None:
+            try:
+                policy_map = mapping(mapping(layers_map[conn_layer])['policy'])
+                if (mapping(policy_map['declaration']) != exp_decl
+                        or ref_from_location(mapping(policy_map['source'])) != exp_policy_src):
+                    layer_mismatch = True
+            except (KeyError, ValueError, TypeError):
+                layer_mismatch = True
+        if pair_mismatch or layer_mismatch:
+            yield AuditIssue(
+                'InconsistentRuleResult',
+                f'{CONTACT_ENCLOSURE}: connector {conn_layer} source disagrees with bound drawn owner',
+                tuple(dict.fromkeys((check.rule.source, exp_pair_src, *obs.sources))),
+            )
+
+
 def _matches_rule_evidence(
     item: FrozenMap,
     check: RuleCheck,
     body_state: FrozenMap | None = None,
     snapshot_state: FrozenMap | None = None,
+    drawn: EvidenceRecord | None = None,
 ) -> bool:
     try:
         if snapshot_state is not None:
@@ -413,12 +481,26 @@ def _matches_rule_evidence(
                 if tap_shape_src_by_id.get(tap_id) != item_source:
                     return False
                 tap_layer = text(tap_row['layer'])
+                expected_body_layer = 'BODY_N' if tap_layer == 'BTAP_N' else 'BODY_P'
                 expected_pair_src: SourceRef | None = None
-                if snapshot_state is not None:
+                if drawn is not None:
+                    drawn_pairs = _drawn_connector_pair_sources(drawn)
+                    if tap_layer not in drawn_pairs:
+                        return False
+                    exp_decl, exp_policy_src, expected_pair_src = drawn_pairs[tap_layer]
+                    if (exp_decl.get('role') != 'body_contact'
+                            or sequence(exp_decl['electrical_connects']) != (expected_body_layer, 'M1')):
+                        return False
+                    if snapshot_state is not None:
+                        layer_entry = mapping(mapping(snapshot_state['layers'])[tap_layer])
+                        policy_map = mapping(layer_entry['policy'])
+                        if (mapping(policy_map['declaration']) != exp_decl
+                                or ref_from_location(mapping(policy_map['source'])) != exp_policy_src):
+                            return False
+                elif snapshot_state is not None:
                     layer_entry = mapping(mapping(snapshot_state['layers'])[tap_layer])
                     policy_map = mapping(layer_entry['policy'])
                     decl_map = mapping(policy_map['declaration'])
-                    expected_body_layer = 'BODY_N' if tap_layer == 'BTAP_N' else 'BODY_P'
                     if (decl_map.get('enclosure_rule') != CONTACT_ENCLOSURE
                             or decl_map.get('role') != 'body_contact'
                             or sequence(decl_map['electrical_connects']) != (expected_body_layer, 'M1')):
@@ -517,7 +599,8 @@ def _matches_rule_evidence(
 def freeze_rule_audit(binding: AuditBinding, report: RuleReport, *,
                       external_body_issues: tuple[FrozenMap, ...] = (),
                       body_state: FrozenMap | None = None,
-                      snapshot_state: FrozenMap | None = None) -> RuleAudit:
+                      snapshot_state: FrozenMap | None = None,
+                      drawn: EvidenceRecord | None = None) -> RuleAudit:
     validated_external: tuple[FrozenMap, ...] = ()
     if external_body_issues:
         validated_external = validate_external_body_issues_structure(
@@ -531,7 +614,7 @@ def freeze_rule_audit(binding: AuditBinding, report: RuleReport, *,
     for check_idx, check in enumerate(report.checks):
         for ordinal, ext_item in enumerate(validated_external):
             if ordinal not in matched_ordinals and _matches_rule_evidence(
-                ext_item, check, body_state=body_state, snapshot_state=snapshot_state
+                ext_item, check, body_state=body_state, snapshot_state=snapshot_state, drawn=drawn
             ):
                 matched_by_check[check_idx].append(ordinal)
                 matched_ordinals.add(ordinal)
@@ -547,6 +630,8 @@ def freeze_rule_audit(binding: AuditBinding, report: RuleReport, *,
         if issue is not None:
             issues.append(issue)
         issues.extend(_spacing_pair_issues(check))
+        if drawn is not None:
+            issues.extend(_enclosure_drawn_source_issues(check, drawn, snapshot_state=snapshot_state))
         rule = check.rule
         expected = declarations.get(rule.id, MissingRule(rule.id, catalog))
         if rule != expected:
