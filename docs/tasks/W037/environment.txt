@@ -7,8 +7,6 @@ glibc: ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39
 
 ## Primary Interpreter (Python 3.13, pure .[gds,drc,test,dev])
 Python 3.13.18 (main, Nov 11 2026, 00:17:48) [Clang 23.1.3 ]
-PyYAML==6.0.5
-Pygments==2.21.0
 ast_serialize==0.13.1
 build==1.6.1
 contourpy==1.4.0
@@ -29,18 +27,18 @@ pathspec==1.1.1
 pillow==13.0.0
 pip==26.3.1
 pluggy==1.7.0
+Pygments==2.21.0
 pyparsing==3.3.4
 pyproject_hooks==1.3.3
 pytest==9.2.0
 python-dateutil==4.0.0
+PyYAML==6.0.5
 types-PyYAML==6.0.12.20261220
 typing_extensions==4.16.0
 tzdata==2026.6
 
 ## Compatibility Floor Interpreter (Python 3.10, pure .[gds,drc,test,dev])
 Python 3.10.22 (main, Nov 17 2026, 23:00:27) [GCC 13.3.0]
-PyYAML==6.0.5
-Pygments==2.21.1
 ast_serialize==0.13.1
 build==1.6.1
 contourpy==1.3.2
@@ -62,10 +60,12 @@ pathspec==1.1.1
 pillow==12.3.0
 pip==26.3.1
 pluggy==1.7.0
+Pygments==2.21.1
 pyparsing==3.3.4
 pyproject_hooks==1.3.3
 pytest==9.2.0
 python-dateutil==3.0.0
+PyYAML==6.0.5
 setuptools==84.2.1
 six==1.17.0
 tomli==2.5.0
@@ -74,10 +74,10 @@ typing_extensions==4.16.0
 tzdata==2026.6
 wheel==0.48.0
 
-## Build Artifacts SHA-256
+## Build Artifacts SHA-256 (commit 1c48610ed9123228459134a2cea59b28819e9d7c)
 ### Python 3.13.18 build
-2e49092682c7314a093223df8b9848d18d1a2db710c8c22689563312bc766416  layauto-0.2.0-py3-none-any.whl
-c9fd25bc1f2a9d203005deb2d6fa95b0368b020f1f395174ffa7e00c5d3cdb82  layauto-0.2.0.tar.gz
+2dfd3643bd88238dd0f7800b2d3ab19af935badd654b7913083f0004a80dd216  layauto-0.2.0-py3-none-any.whl
+395ac9820a43cec13c1bd8aa92804e89202287672c1b2d36ea3d1b989c69d927  layauto-0.2.0.tar.gz
 ### Python 3.10.22 build
-9466d7e27447d60f7a5db3265170456846550adc655d139a186c97e5239a8488  layauto-0.2.0-py3-none-any.whl
-f1e1130f991078e23c421affb88c2b5183429d943e7dc044b5ed4bb4963ef1d8  layauto-0.2.0.tar.gz
+3f12ec94cd54b562449155bd5dd90294906b430b43dc55fcb6536a225f67ed62  layauto-0.2.0-py3-none-any.whl
+4ecc639b06f0d77e78ce024e341d5ce63756616259779e073e988d0069465086  layauto-0.2.0.tar.gz

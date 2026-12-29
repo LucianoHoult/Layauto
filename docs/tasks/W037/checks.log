@@ -1,5 +1,9 @@
-# W037 Verification Checks Log
+# W037 Verification Checks Log (Round 2 — R1 & R2 Remediation Closed)
 base_commit: 9532cb0e6fe6ab7be1eafe8335d3cceecbc38537 (same layauto_v2/tests/pyproject.toml tree as main@814a1fd)
+tested_commit: 1c48610ed9123228459134a2cea59b28819e9d7c
+layauto_v2_tree: f5d887885ceaa89f74ecf1e3ff24bfddb3e6cc46
+tests_tree: 73d719de87a04d93b1d0ded5b3ff5d63e6955689
+pyproject_blob: 096197caca723b44e2adb2b46348685af968d3af
 branch: codex/w037-py313-primary
 
 ## 1. Baseline Findings on unmodified 9532cb0 / 814a1fd
@@ -8,24 +12,28 @@ branch: codex/w037-py313-primary
   * layauto_v2/pipeline.py:48 (second StopIteration branch in _drive)
 - Python 3.13.18 Path.resolve(strict=False) symlink-loop change:
   * tests/contracts/test_w005_inputs.py::test_symlink_loop_is_a_typed_input_error[site|tech] failed (got MissingInput instead of InvalidInputPath)
+  * Round 1 pre-merge review R1 additionally exposed symlink-loop escape paths (e.g. a->a, b->a/.., path a/../b/site_config.yaml) accepted on Python 3.13.18 across read_inputs/prepare_inputs/analyze_cell because Python 3.13 posixpath.realpath(strict=False) continues past a symlink loop and lets trailing '..' erase it. Fixed in 1c48610 via deterministic POSIX _resolve_posix() using os.lstat/os.readlink with immediate ELOOP on active-cycle re-entry before '..' collapse.
 - Python 3.13.18 dataclasses.replace() exception type change (ValueError -> TypeError for init=False / InitVar):
   * tests/contracts/test_w022_layer_checks.py:108 (init=False field layers)
   * tests/contracts/test_w023_publication.py:79 (InitVar '_issuer')
-  * tests/contracts/test_w024_context.py:170 (InitVar '_issuer')
-  * tests/contracts/test_w027_boundaries.py:74 (InitVar '_issuer')
+  * tests/contracts/test_w024_context.py:171 (InitVar '_issuer')
+  * tests/contracts/test_w027_boundaries.py:75 (InitVar '_issuer')
 
-## 2. Final Python 3.13.18 Verification (pure .[gds,drc,test,dev])
-- collection (3.13.18 == 3.10.22): 2297 tests (W031 2263 + W034 net 25 [+27/-2 renamed] + W037 9 compat tests)
-- ordered_collection_sha256: c322e0f73b99908220421e3c8d1ff08ecf031c72514a1b6af33e214e70d09e5a
-- baseline 2,288 tests run (150 disjoint chunk/unit logs): 2288 passed, 8 subtests passed, 0 failed, 0 skipped (sum_chunk_seconds=23701.88)
-- W037 compat tests (tests/unit/test_w037_py313_compat.py): 9 passed in 0.51s
-- total Python 3.13.18 tests passed: 2297 passed, 8 subtests passed (rc=0)
+## 2. Final Python 3.13.18 Full Verification on 1c48610 (pure .[gds,drc,test,dev])
+- collection (3.13.18 == 3.10.22): 2307 tests (W031 2263 + W034 net 25 [+27/-2 renamed] + W037 19 compat tests)
+- ordered_collection_sha256: efd8ed8206d2d64b6ce42d6f82930a268d30a41b02e43d148f81411ec7785904
+- full pytest execution (139 disjoint passing chunks bound to 1c48610): 2307 passed, 8 subtests passed, 0 failed, 0 skipped (sum_chunk_seconds=25085.91, rc=0)
+- W037 compat suite (tests/unit/test_w037_py313_compat.py): 19 passed (rc=0; includes 9 loop variants + 4 three-entry escape regressions + analyze_cell internal tech_ref escape + valid chain/non-loop/ELOOP/RuntimeError checks)
 - mypy (strict=true, python_version=3.10): Success: no issues found in 142 source files (rc=0)
-- build (python -m build): layauto-0.2.0.tar.gz + layauto-0.2.0-py3-none-any.whl (METADATA includes Requires-Python: >=3.10, Classifiers 3 / 3.10 / 3.13)
-- clean wheel install (new Python 3.13.18 venv): pip check OK, isolated import OK, W034/installed_smoke.py -> 'precontext_failure stage2 UnsupportedGeometryComparator reject' (rc=0)
+- build (python -m build):
+  * layauto-0.2.0-py3-none-any.whl (sha256=2dfd3643bd88238dd0f7800b2d3ab19af935badd654b7913083f0004a80dd216)
+  * layauto-0.2.0.tar.gz (sha256=395ac9820a43cec13c1bd8aa92804e89202287672c1b2d36ea3d1b989c69d927)
+  * METADATA includes Requires-Python: >=3.10, Classifiers 3 / 3.10 / 3.13
+- clean wheel install (new Python 3.13.18 venv): pip check OK, isolated -IB import OK, W034/installed_smoke.py -> 'precontext_failure stage2 UnsupportedGeometryComparator reject' (rc=0)
 
-## 3. Final A2 Plan 2A Isolated Probe (env -i raw Python 3.13.18 -IB + pure-Python PyYAML 6.0.5)
+## 3. Final A2 Plan 2A Isolated Probe on 1c48610 (env -i raw Python 3.13.18 -IB + pure-Python PyYAML 6.0.5)
 - PyYAML sdist sha256: 0a4ff1cc504d5eb9d6b29df2b701379809d9a98a6d30c09a0ae135feb9b3b5f4
+- plan2a-summary.json sha256: 4449c5e87e2a8c11f4cf172416ccc2d207c38f59062f63e90efec0d9db912298
 - yaml.__with_libyaml__: False (_yaml/numpy/matplotlib/gdstk/klayout/plotly/pytest all absent)
 - imported modules: 141 active + 21 placeholder = 162 total modules under layauto_v2/
 - read_inputs: status=success (31 sources, 9 records)
@@ -34,18 +42,18 @@ branch: codex/w037-py313-primary
 - W031 normal Stage 1->6: lifecycle_status=terminal, deployment_disposition=requires_review, run_record=no_change, snapshot_version=0, eco_commits=[], validation=6 pass / 5 deferred, reports=[written, written]
 - exit_code: 0, stderr_bytes: 0
 
-## 4. Final Python 3.10.22 Compatibility Floor Verification (pure .[gds,drc,test,dev])
+## 4. Final Python 3.10.22 Full Compatibility Floor Verification on 1c48610 (pure .[gds,drc,test,dev])
+- collection (3.10.22 == 3.13.18): 2307 tests, ordered_collection_sha256=efd8ed8206d2d64b6ce42d6f82930a268d30a41b02e43d148f81411ec7785904
+- full pytest execution (272 disjoint passing chunks bound to 1c48610): 2307 passed, 8 subtests passed, 0 failed, 0 skipped (sum_chunk_seconds=58519.23, rc=0)
+- W037 compat suite (tests/unit/test_w037_py313_compat.py): 19 passed (rc=0)
 - mypy (strict=true, python_version=3.10): Success: no issues found in 142 source files (rc=0)
-- build & clean wheel install (new Python 3.10.22 venv): pip check OK, W034/installed_smoke.py -> 'precontext_failure stage2 UnsupportedGeometryComparator reject' (rc=0)
-- Wave 1 affected suites (W005/W006/W007_inputs/W004_body/analysis/W034_unit/W037_compat): 530 passed, 8 subtests passed (rc=0)
-  * g1_w005_w037: 293 passed in 136.16s (======================= 293 passed in 135.71s (0:02:15) ========================)
-  * g2_w006_w034_w004: 133 passed in 229.63s (============== 133 passed, 8 subtests passed in 229.06s (0:03:49) ==============)
-  * g3_w007_inputs_analysis_found: 47 passed in 88.03s (======================== 47 passed in 87.48s (0:01:27) =========================)
-  * g4_analysis_api: 57 passed in 354.26s (======================== 57 passed in 353.75s (0:05:53) ========================)
-- Wave 2 modified contract assertions (W022/W023/W024/W027): 4 passed (rc=0)
-  * w2_w022 (tests/contracts/test_w022_layer_checks.py::test_partial_retains_supported_checks_and_single_capture): 1 passed in 339.83s
-  * w2_w023 (tests/contracts/test_w023_publication.py::test_competition_guards_and_response_recovery): 1 passed in 383.59s
-  * w2_w024 (tests/contracts/test_w024_context.py::test_reuse_crossed_missing_and_immutable_refs): 1 passed in 399.86s
-  * w2_w027 (tests/contracts/test_w027_boundaries.py::test_checked_material_is_bound_to_this_repository_run_and_version): 1 passed in 378.31s
+- build (python -m build):
+  * layauto-0.2.0-py3-none-any.whl (sha256=3f12ec94cd54b562449155bd5dd90294906b430b43dc55fcb6536a225f67ed62)
+  * layauto-0.2.0.tar.gz (sha256=4ecc639b06f0d77e78ce024e341d5ce63756616259779e073e988d0069465086)
+- clean wheel install (new Python 3.10.22 venv): pip check OK, isolated -IB import OK, W034/installed_smoke.py -> 'precontext_failure stage2 UnsupportedGeometryComparator reject' (rc=0)
 
-evidence_archive: docs/tasks/W037/py313-full-evidence.tar.gz (sha256=7f6fbbc5b0409cbef2d86bdae7c0d2f75f8d09103fb1299dd63497e85df5d653)
+## 5. R1 Differential Equivalence Verification on 1c48610
+- Differential symlink-topology fuzz (Python 3.13.18 vs Python 3.10.22 across 4,410 topologies): Diffs=0, ELOOP_rejects=2787
+- Three-entry rejection regressions (read_inputs / prepare_inputs / analyze_cell across 4 escape topologies + analyze_cell internal tech_ref escape): 19/19 passed identically on Python 3.13.18 and Python 3.10.22
+
+evidence_archive: docs/tasks/W037/dual-full-evidence.tar.gz (sha256=a50b8cca67db034c9541f72e6feaf29c7a7f57c103a30ff38ce34e5fe12eada5)
