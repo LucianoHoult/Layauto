@@ -144,6 +144,23 @@ def _rectangle(source: SourceFile, record: _Record) -> tuple[tuple[tuple[int, in
     return result
 
 
+def _validate_polygon_xy(source: SourceFile, record: _Record) -> None:
+    """Validate that a passthrough BOUNDARY XY record is a closed, non-degenerate polygon."""
+    if len(record.payload) < 32 or len(record.payload) % 8 != 0:
+        raise _error(source, record, 'InvalidGdsPolygon', 'BOUNDARY polygon requires at least four XY pairs including closure')
+    count = len(record.payload) // 4
+    coords = struct.unpack(f'>{count}i', record.payload)
+    pts = tuple((coords[i], coords[i + 1]) for i in range(0, count, 2))
+    if pts[0] != pts[-1]:
+        raise _error(source, record, 'InvalidGdsPolygon', 'BOUNDARY polygon XY is not closed')
+    ring = pts[:-1]
+    if len(set(ring)) < 3:
+        raise _error(source, record, 'InvalidGdsPolygon', 'BOUNDARY polygon requires at least three distinct vertices')
+    twice_area = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(ring, pts[1:]))
+    if twice_area == 0:
+        raise _error(source, record, 'InvalidGdsPolygon', 'BOUNDARY polygon has zero area')
+
+
 def parse_gds(source: SourceFile, tech: FrozenMap) -> FrozenMap:
     """Parse every record, retaining original ticks and exact unit binding."""
     formats = mapping(tech['formats'])
@@ -214,6 +231,7 @@ def parse_gds(source: SourceFile, tech: FrozenMap) -> FrozenMap:
             if key not in layer_map:
                 if (spec.unknown_stream_key_policy == 'passthrough_readonly'
                         and ('BOUNDARY', layer_num, datatype) in spec.passthrough_stream_keys):
+                    _validate_polygon_xy(source, xy_rec)
                     passthrough_records.append({
                         'kind': 'UNKNOWN_STREAM_KEY', 'element': 'BOUNDARY',
                         'layer': layer_num, 'subtype': datatype,
@@ -227,6 +245,7 @@ def parse_gds(source: SourceFile, tech: FrozenMap) -> FrozenMap:
             rect_result = _try_rectangle(xy_rec)
             if rect_result is None:
                 if spec.nonrectangle_policy == 'passthrough_readonly_nonconductor' and role == 'marker':
+                    _validate_polygon_xy(source, xy_rec)
                     passthrough_records.append({
                         'kind': 'NONRECT_BOUNDARY', 'element': 'BOUNDARY',
                         'layer': layer_num, 'subtype': datatype,
@@ -250,17 +269,51 @@ def parse_gds(source: SourceFile, tech: FrozenMap) -> FrozenMap:
             texttype_rec = take(22, 2, 2)
             layer_num = struct.unpack('>h', layer_rec.payload)[0]
             texttype = struct.unpack('>h', texttype_rec.payload)[0]
-            while cursor < len(records) and records[cursor].kind in (23, 33, 15, 26, 27, 28):
-                cursor += 1
+            # Strict GDSII TEXT optional body sub-records in canonical order:
+            # [PRESENTATION] [PATHTYPE] [WIDTH] [STRANS [MAG] [ANGLE]]
+            if cursor < len(records) and records[cursor].kind == 23:
+                take(23, 1, 2)  # PRESENTATION (BIT_ARRAY, 2 bytes)
+            if cursor < len(records) and records[cursor].kind == 33:
+                pt_rec = take(33, 2, 2)  # PATHTYPE (INT2, 2 bytes)
+                if struct.unpack('>h', pt_rec.payload)[0] not in (0, 1, 2, 4):
+                    raise _error(source, pt_rec, 'InvalidGdsRecordType', 'invalid TEXT PATHTYPE value')
+            if cursor < len(records) and records[cursor].kind == 15:
+                take(15, 3, 4)  # WIDTH (INT4, 4 bytes)
+            if cursor < len(records) and records[cursor].kind == 26:
+                take(26, 1, 2)  # STRANS (BIT_ARRAY, 2 bytes)
+                if cursor < len(records) and records[cursor].kind == 27:
+                    mag_rec = take(27, 5, 8)  # MAG (REAL8, 8 bytes, positive)
+                    try:
+                        mag_val = decode_real8(mag_rec.payload)
+                    except ValueError as exc:
+                        raise _error(source, mag_rec, 'InvalidGdsReal8', str(exc)) from exc
+                    if mag_val <= 0:
+                        raise _error(source, mag_rec, 'InvalidGdsRecordType', 'TEXT MAG must be positive')
+                if cursor < len(records) and records[cursor].kind == 28:
+                    ang_rec = take(28, 5, 8)  # ANGLE (REAL8, 8 bytes)
+                    try:
+                        decode_real8(ang_rec.payload)
+                    except ValueError as exc:
+                        raise _error(source, ang_rec, 'InvalidGdsReal8', str(exc)) from exc
             take(16, 3, 8)
             string_rec = take(25, 6)
+            if len(string_rec.payload) > 512:
+                raise _error(source, string_rec, 'InvalidGdsRecordType', 'TEXT STRING exceeds 512-byte GDSII limit')
             raw_text = string_rec.payload[:-1] if string_rec.payload.endswith(b'\x00') else string_rec.payload
+            if b'\x00' in raw_text or any(v < 32 or v > 126 for v in raw_text):
+                raise _error(source, string_rec, 'InvalidGdsName', 'TEXT STRING must be printable ASCII without embedded NUL')
             try:
                 decoded_text = raw_text.decode('ascii')
             except UnicodeDecodeError as exc:
                 raise _error(source, string_rec, 'InvalidGdsName', 'TEXT STRING must be ASCII') from exc
-            while cursor < len(records) and records[cursor].kind in (43, 44):
-                cursor += 1
+            while cursor < len(records) and records[cursor].kind == 43:
+                take(43, 2, 2)  # PROPATTR (INT2, 2 bytes)
+                pv_rec = take(44, 6)  # PROPVALUE (STRING, required pair)
+                if len(pv_rec.payload) > 128:
+                    raise _error(source, pv_rec, 'InvalidGdsRecordType', 'PROPVALUE exceeds 128-byte GDSII limit')
+                pv_raw = pv_rec.payload[:-1] if pv_rec.payload.endswith(b'\x00') else pv_rec.payload
+                if b'\x00' in pv_raw or any(v < 32 or v > 126 for v in pv_raw):
+                    raise _error(source, pv_rec, 'InvalidGdsName', 'PROPVALUE must be printable ASCII without embedded NUL')
             end = take(17, 0, 0)
             raw_length = end.offset + 4 - start_rec.offset
             raw_slice = source.data[start_rec.offset:start_rec.offset + raw_length]

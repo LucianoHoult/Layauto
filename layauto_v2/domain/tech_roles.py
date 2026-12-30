@@ -150,8 +150,8 @@ def resolve_tech_roles(drawn_payload: FrozenMap,
         role = text(row['role'])
         if role == 'cut':
             target = text(row['cut_target'])
-            if target not in conductor:
-                raise ValueError(f'cut layer {name} target {target} must be a declared conductor layer')
+            if target not in (interconnect | gate):
+                raise ValueError(f'cut layer {name} target {target} must be a declared interconnect or gate layer')
             cut_targets[name] = target
             cuts_by_target_lists.setdefault(target, []).append(name)
         elif role in LOCAL_CONNECTOR_ROLES:

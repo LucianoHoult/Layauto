@@ -153,6 +153,10 @@ def _records(base: BaseOccupancy, operators: OperatorBinding) -> tuple[RecordReg
 
     for record in records_sorted:
         if record.layer in roles.diffusion_layers:
+            if record.layer in roles.cuts_by_target:
+                raise RegionProblem(EvidenceIssue('unsupported', 'UnsupportedCutTarget',
+                                                  'cut on diffusion layer is not supported',
+                                                  replace(record.source, field='/cut_target')))
             applicable_gates = tuple((gid, grect) for gid, grect in gate_pieces
                                      if record.rect.intersection(grect) is not None)
             stripes = {grect for _, grect in applicable_gates}

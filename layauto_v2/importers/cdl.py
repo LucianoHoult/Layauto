@@ -182,8 +182,17 @@ def parse_cdl(source: SourceFile, tech: FrozenMap) -> FrozenMap:
             axes = mapping(model['parameter_axes'])
             required_keys = tuple(string(item) for item in sequence(model['required_parameters']))
             optional_keys = tuple(string(item) for item in sequence(model.get('optional_parameters', ())))
-            allowed_keys = set(required_keys) | set(optional_keys)
-            key_lookup = {k.lower(): k for k in allowed_keys} if dialect.parameter_key_case == 'insensitive' else {k: k for k in allowed_keys}
+            allowed_keys = sorted(set(required_keys) | set(optional_keys))
+            if dialect.parameter_key_case == 'insensitive':
+                key_lookup: dict[str, str] = {}
+                for k in allowed_keys:
+                    low = k.lower()
+                    if low in key_lookup:
+                        fail_at(first_line, first_raw, first_off, 'ModelDeclarationConflict',
+                                f'case-colliding model parameters {key_lookup[low]!r} and {k!r}', 'config')
+                    key_lookup[low] = k
+            else:
+                key_lookup = {k: k for k in allowed_keys}
             allowed_tokens_map = mapping(model['allowed_tokens']) if 'allowed_tokens' in model else None
             defaults = mapping(model['default_parameters'])
             parameters: dict[str, object] = {}
@@ -229,6 +238,10 @@ def parse_cdl(source: SourceFile, tech: FrozenMap) -> FrozenMap:
                 }
             if not set(required_keys) <= set(parameters):
                 fail_at(first_line, first_raw, first_off, 'MissingCdlParameter', 'record must explicitly provide every model parameter')
+            core_axes = {'fins_per_finger', 'finger_count', 'multiplicity', 'channel_length', 'fin_width'}
+            present_axes = {string(axes[k]) for k in parameters}
+            if not core_axes <= present_axes:
+                fail_at(first_line, first_raw, first_off, 'MissingCdlParameter', 'record is missing a required core device parameter')
             field_labels = ('name', *terminal_order, 'model')
             field_sources = {
                 label: loc_at(tokens[i][1], tokens[i][2], tokens[i][3], tokens[i][0], tokens[i][4])

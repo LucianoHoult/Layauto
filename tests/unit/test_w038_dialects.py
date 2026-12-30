@@ -715,7 +715,7 @@ def test_tech_roles_and_validation_policy_schema_guards() -> None:
             _layer('BAD_CUT', 'cut', 3, cut_target='MARK'),
         ],
     })
-    with pytest.raises(ValueError, match='conductor'):
+    with pytest.raises(ValueError, match='interconnect or gate'):
         resolve_tech_roles(bad_cut)
 
     # Generic validation policy must require core 5 checks and reject production_acceptance=True
@@ -923,4 +923,215 @@ def test_review_regressions_cr04_cr05_cr06_cr08() -> None:
     assert parsed_late['globals'] == ('VDD', 'VSS')
     assert parsed_late['tops'][0]['globals'] == ('VDD', 'VSS')
     assert len(parsed_late['tops'][0]['field_sources']['globals']) == 2
+
+
+def test_r3_regressions_cut_cdl_and_gds_passthrough() -> None:
+    from layauto_v2.tech._generic_schemas import validate_generic_tech_cross_fields
+
+    # R3-01: cut_target pointing to diffusion or body is rejected by resolve_tech_roles and schema cross-check
+    for bad_target in ('ACT', 'PWELL'):
+        bad_drawn = freeze_map({
+            'layers': [
+                _layer('PRBOUND', 'boundary', 1),
+                _layer('ACT', 'diffusion', 11),
+                _layer('PWELL', 'body', 2),
+                _layer('BAD_CUT', 'cut', 99, cut_target=bad_target),
+            ],
+        })
+        with pytest.raises(ValueError, match='interconnect or gate'):
+            resolve_tech_roles(bad_drawn)
+
+    # R3-02: case-colliding CDL parameter names under parameter_key_case='insensitive' rejected deterministically
+    colliding_model = {
+        'terminal_order': ['S', 'G', 'D', 'B'],
+        'parameter_axes': {
+            'nfin': 'fins_per_finger', 'l': 'channel_length', 'L': 'area_metric',
+            'w': 'fin_width', 'nf': 'finger_count', 'm': 'multiplicity',
+        },
+        'required_parameters': ['nfin', 'l', 'w'],
+        'optional_parameters': ['nf', 'm', 'L'],
+        'default_parameters': {'nf': '1', 'm': '1'},
+    }
+    colliding_cdl = (
+        '.subckt INV_X1 in_a out_y VSS VDD\n'
+        'XM_N0 VSS in_a out_y VSS nmos_col NFIN=3 L=20n W=6.5n\n'
+        '.ends\n'
+    )
+    with pytest.raises(InputError) as exc_col:
+        parse_cdl(
+            SourceFile('col.cdl', colliding_cdl.encode('utf-8')),
+            freeze_map({'formats': _generic_formats_payload(), 'physical': {'models': {'nmos_col': colliding_model}}}),
+        )
+    assert exc_col.value.issue.code == 'ModelDeclarationConflict'
+
+    # Also rejected at tech bundle cross-owner schema admission
+    rule_src = {'classification': 'hand_authored_synthetic', 'version': '1'}
+    def _r(rid: str, ev: str, params: dict[str, object], rel: str = 'geometry_only',
+           ass: str = 'none', **extra: object) -> dict[str, object]:
+        d: dict[str, object] = {
+            'id': rid, 'scope': rid, 'predicate': rid, 'relation_basis': rel,
+            'schema_version': 'layauto-rule/1', 'unit': 'nm', 'parameters': params,
+            'source': rule_src, 'exact_evaluator_ref': ev, 'required_relation_assurance': ass,
+            'missing_context_policy': 'reject_indeterminate', 'required': True,
+        }
+        d.update(extra)
+        return d
+    ops = {
+        'rectangle_set_difference/1': 'diff', 'same_layer_contact/1': 'same',
+        'cross_layer_contact/1': 'cross', 'terminal_split/1': 'split',
+        'body_context/2': 'body', 'spacing/1': 'space', 'lifecycle/1': 'life',
+    }
+    with pytest.raises(SchemaError) as exc_col_schema:
+        validate_generic_tech_cross_fields(freeze_map({
+            'drawn': _generic_drawn_payload(),
+            'derived': {'schema_version': 'layauto-tech-owner/1', 'derived_registry': []},
+            'formats': _generic_formats_payload(),
+            'physical': {
+                'schema_version': 'layauto-tech-owner/1',
+                'models': {'nmos_col': colliding_model},
+                'device_extraction_contract': {'body_operator_ref': 'body_context/2'},
+                'body_context_profile': {'operator_ref': 'body_context/2', 'types': {'nmos_col': ['PWELL', 'PTAP']}},
+                'operators': ops,
+                'required_operator_refs': list(ops),
+            },
+            'rules': {
+                'schema_version': 'layauto-tech-owner/1',
+                'rules': [
+                    _r('R01', 'layauto-predicate/frame_containment/1', {'margin_nm': 0}),
+                    _r('R02', 'layauto-predicate/fin_grid/1', {}, profile_ref='p'),
+                    _r('R03', 'layauto-predicate/device_recognition/1', {}, profile_ref='p'),
+                    _r('R04', 'layauto-predicate/body_context/1', {'active_enclosure_nm': 15},
+                       'same_component', 'exact_local_components_plus_bound_context_association'),
+                    _r('R05.enclosure', 'layauto-predicate/connector_enclosure/1', {'enclosure_nm': 1}),
+                    _r('R06', 'layauto-predicate/effective_spacing/1', {'min_distance_nm': 18}, target_layer='LISD'),
+                    _r('R09', 'layauto-predicate/terminal_graph/1', {'terminal_order': ['D', 'G', 'S', 'B']},
+                       'same_component', 'exact_local_components_plus_bound_context_association'),
+                    _r('R10', 'layauto-predicate/no_change_lifecycle/1', {'ordered_eco_commit_count': 0}),
+                    _r('R11', 'layauto-predicate/annotation_coverage/1',
+                       {'unknown_nonconductor_policy': 'preserve_disclose', 'disconnected_label_policy': 'keep_separate_disclose'},
+                       'none'),
+                ],
+            },
+        }))
+    assert exc_col_schema.value.code == 'ModelDeclarationConflict'
+
+    # R3-03: core parameter placed in optional_parameters without default is rejected at physical schema & parse_cdl
+    missing_core_model = {
+        'terminal_order': ['S', 'G', 'D', 'B'],
+        'parameter_axes': {
+            'nfin': 'fins_per_finger', 'l': 'channel_length', 'w': 'fin_width',
+            'nf': 'finger_count', 'm': 'multiplicity',
+        },
+        'required_parameters': ['nfin', 'l', 'w'],
+        'optional_parameters': ['nf', 'm'],
+        'default_parameters': {'m': '1'},  # nf omitted from both required and defaults!
+        'sd_symmetry': False,
+    }
+    bad_physical = freeze_map({
+        'schema_version': 'layauto-tech-owner/1',
+        'fin_count_profile': {
+            'id': 'static_fin_crossing/1', 'fin_representation': 'explicit_static_fin_plus_active_window',
+            'effective_fin_operator': 'id', 'effective_active_operator': 'id',
+            'recognized_channel_operator': 'id', 'qualification': 'q', 'count': 'c',
+            'finger_count_required': 1, 'multiplicity_required': 1,
+            'fin_width_nm': 6, 'fin_pitch_nm': 27, 'fin_lower_edge_offset_nm': 10, 'fin_axis': 'y',
+        },
+        'models': {'nmos_bad': missing_core_model},
+        'device_extraction_contract': {
+            'id': 'device_terminal_context/1', 'cardinality': 'one_to_one', 'device_reduction': 'forbidden',
+            'layout_instance_names': 'x', 'sd_policy': 'x_left_s_right_d', 'sd_split_axis': 'x_left_s_right_d',
+            'body_operator': 'body_context/2', 'gate_operator': 'g',
+            'mapping_missing_or_ambiguous': 'typed_fail', 'body_operator_ref': 'body_context/2',
+        },
+        'body_context_profile': {
+            'id': 'readonly_tapcell_context/1', 'operator_ref': 'body_context/2', 'coordinates': 'local',
+            'geometry_scope': 'ro', 'source_binding': 'gds', 'types': {'nmos_bad': ['PWELL', 'PTAP']},
+            'missing_support': 'r', 'geometry_failure': 'r', 'unique_matches_required': True,
+        },
+        'operators': ops,
+        'capabilities': {
+            'no_change': True, 'resize': False, 'production_matched_body_evidence': False,
+            'production_abutment': False, 'body_complete_for_profile': True,
+        },
+        'required_operator_refs': list(ops),
+    })
+    with pytest.raises(SchemaError) as exc_core_schema:
+        validate_payload(bad_physical, 'physical')
+    assert exc_core_schema.value.code == 'ModelDeclarationConflict'
+
+    with pytest.raises(InputError) as exc_core_cdl:
+        parse_cdl(
+            SourceFile('miss.cdl', colliding_cdl.replace('nmos_col', 'nmos_bad').encode('utf-8')),
+            freeze_map({'formats': _generic_formats_payload(), 'physical': {'models': {'nmos_bad': missing_core_model}}}),
+        )
+    assert exc_core_cdl.value.issue.code == 'MissingCdlParameter'
+
+    # R3-04: GDS passthrough validates BOUNDARY polygon validity and TEXT sub-record structure
+    formats_pt = _generic_formats_payload(
+        text_policy='passthrough_readonly',
+        nonrect_policy='passthrough_readonly_nonconductor',
+        unknown_policy='passthrough_readonly',
+        passthrough_keys=[{'element': 'BOUNDARY', 'layer': 250, 'datatype': 9}],
+    )
+    tech_pt = freeze_map({'formats': formats_pt, 'drawn': _generic_drawn_payload()})
+    frame = _gds_rect_boundary(100, 0, 0, 0, 100, 100)
+
+    # Single-point, unclosed, and zero-area polygons must all be rejected
+    for label, bad_pts in (
+        ('single_pt', [(10, 10)]),
+        ('unclosed', [(0, 0), (40, 0), (40, 20), (0, 20)]),
+        ('zero_area', [(0, 0), (40, 0), (20, 0), (0, 0)]),
+    ):
+        gds_bad_poly = SourceFile(f'{label}.gds', _build_gds([frame, _gds_poly_boundary(251, 0, bad_pts)]))
+        with pytest.raises(InputError) as exc_p:
+            parse_gds(gds_bad_poly, tech_pt)
+        assert exc_p.value.issue.code == 'InvalidGdsPolygon', (label, exc_p.value.issue)
+
+    # Illegal TEXT sub-records: MAG without STRANS, wrong PRESENTATION size, orphan PROPATTR, non-positive MAG
+    def _custom_text(body_recs: list[bytes]) -> bytes:
+        return b''.join([
+            _gds_rec(12, 0),
+            _gds_rec(13, 2, struct.pack('>h', 21)),
+            _gds_rec(22, 2, struct.pack('>h', 0)),
+            *body_recs,
+            _gds_rec(17, 0),
+        ])
+
+    xy_one = _gds_rec(16, 3, struct.pack('>2i', 10, 10))
+    str_ok = _gds_rec(25, 6, b'in_a')
+    mag_one = _gds_rec(27, 5, _gds_real8(Fraction(1)))
+    mag_zero = _gds_rec(27, 5, bytes(8))
+    strans_ok = _gds_rec(26, 1, struct.pack('>H', 0))
+
+    for label, bad_text, expected_code in (
+        ('mag_without_strans', _custom_text([mag_one, xy_one, str_ok]), 'InvalidGdsStructure'),
+        ('dup_strans', _custom_text([strans_ok, strans_ok, xy_one, str_ok]), 'InvalidGdsStructure'),
+        ('bad_presentation_size', _custom_text([_gds_rec(23, 1, b'\x00\x00\x00\x00'), xy_one, str_ok]), 'InvalidGdsRecordType'),
+        ('bad_pathtype', _custom_text([_gds_rec(33, 2, struct.pack('>h', 9)), xy_one, str_ok]), 'InvalidGdsRecordType'),
+        ('zero_mag', _custom_text([strans_ok, mag_zero, xy_one, str_ok]), 'InvalidGdsRecordType'),
+        ('orphan_propattr', _custom_text([xy_one, str_ok, _gds_rec(43, 2, struct.pack('>h', 1))]), 'InvalidGdsStructure'),
+        ('orphan_propvalue', _custom_text([xy_one, str_ok, _gds_rec(44, 6, b'val\x00')]), 'InvalidGdsStructure'),
+    ):
+        gds_bad_txt = SourceFile(f'{label}.gds', _build_gds([frame, bad_text]))
+        with pytest.raises(InputError) as exc_t:
+            parse_gds(gds_bad_txt, tech_pt)
+        assert exc_t.value.issue.code == expected_code, (label, exc_t.value.issue)
+
+    # Valid TEXT with full ordered GDSII optional sub-records + paired PROPATTR/PROPVALUE succeeds
+    valid_rich_text = _custom_text([
+        _gds_rec(23, 1, struct.pack('>H', 0x0005)),
+        _gds_rec(33, 2, struct.pack('>h', 0)),
+        _gds_rec(15, 3, struct.pack('>i', 100)),
+        strans_ok,
+        mag_one,
+        _gds_rec(28, 5, _gds_real8(Fraction(90))),
+        xy_one,
+        str_ok,
+        _gds_rec(43, 2, struct.pack('>h', 1)),
+        _gds_rec(44, 6, b'pin\x00'),
+    ])
+    parsed_rich = parse_gds(SourceFile('rich_txt.gds', _build_gds([frame, valid_rich_text])), tech_pt)
+    assert len(parsed_rich['passthrough_records']) == 1
+    assert parsed_rich['passthrough_records'][0]['text_string'] == 'in_a'
+
 

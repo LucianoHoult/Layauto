@@ -90,7 +90,14 @@
     - 独立 ASAP7 风格合成样本包（`tests/fixtures/asap7_synth_m1/`、生成/验算脚本与完整双入口 E2E，原 A3）按用户决策 **D3** 后置为后续独立 `W` 任务；
     - 跨全仓 2,200+ 合同测试的 Python 3.13 / 3.12 双解释器全量回归留待分支合并后的阶段集成验收。
   - **补跑触发条件**：合入 `main`、解决与 W035/W036/W037 并行分支合并冲突、升级 Python 3.13 或继续改动源码/schema 时，须在集成版本上执行受影响回归与双解释器阶段验收。
-- **下一步**：交 PM 验收 W038 实施与独立代码 review 结论；待用户明确授权后再执行 commit / push / merge；随后按 D3 另立独立 `W` 任务实施 ASAP7 风格合成样本包与双入口对照验证。
+- **外部 Review R3 Findings（`R3-01`–`R3-05`）修复记录（基于 `8d1e55311d8ae2a474c7184e61587c5e7b2cbe62`，工作区增量 diff `layauto_v2/ tests/` SHA-256: `244d66169420f34f788a6d678f5ad1f05500bfc3f84faee0a8f1d89c9ed46654`，未 commit/push）**：
+  - **`R3-01`（P1 扩散层 CUT 覆盖沟道）**：在配置准入（`tech/_generic_schemas.py` `validate_generic_tech_cross_fields`）、纯领域解析（`domain/tech_roles.py` `resolve_tech_roles`）与区域构建（`state/regions.py` `_records`）三层收紧 `cut_target`，仅允许已完整支持有效区域消费的 `interconnect` / `gate` 角色，明确拒绝 `diffusion` / `body` 层上的 CUT（`LayerMapConflict` / `UnsupportedCutTarget`）。
+  - **`R3-02`（P1 CDL 参数大小写冲突不确定性）**：在 `tech/_generic_schemas.py` `validate_generic_tech_cross_fields` 与 `importers/cdl.py` 运行时两处，于 `parameter_key_case == 'insensitive'` 下按确定性排序校验 `parameter_axes` / `allowed_keys`，遇大小写折叠冲突一律返回 `ModelDeclarationConflict`，消除 `PYTHONHASHSEED` 依赖。
+  - **`R3-03`（P1 核心器件参数缺值未拒绝导致 `KeyError`）**：在 `tech/_generic_schemas.py` `physical` 模型校验强制 5 个核心 FinFET 轴（`fins_per_finger`/`finger_count`/`multiplicity`/`channel_length`/`fin_width`）均须落在 `required_parameters` 或 `default_parameters`（否则 `ModelDeclarationConflict`），并在 `importers/cdl.py` 应用默认值后兜底核验 5 个核心轴齐全（否则 `MissingCdlParameter`）。
+  - **`R3-04`（P2 GDS 透传结构校验缺口）**：在 `importers/gds.py` 为透传 `BOUNDARY`（`UNKNOWN_STREAM_KEY` 与 `NONRECT_BOUNDARY`）新增 `_validate_polygon_xy`（≥4 点闭合、≥3 不同顶点、非零面积，否则 `InvalidGdsPolygon`）；为透传 `TEXT` 实施严格 GDSII 子记录顺序/唯一性/数据类型/载荷长度/`REAL8`（`MAG > 0`、`ANGLE`）/`PATHTYPE`/可打印 ASCII `STRING`（≤512B 无内嵌 NUL）及成对 `(PROPATTR, PROPVALUE)` 校验。
+  - **`R3-05`（P2 Query 坐标转换溯源硬编码 `(y,x)`）**：`importers/calibre.py` `_region_record` 接入方言 `raw_axis_order`/`metres_per_unit`/`raw_unit`，通用方言动态产出 `raw({axis0},{axis1}) * {scale} / precision nm; preserve vertex order` 与 `dialect {raw_unit} converted to nm`（旧版 `calibre_like_synthetic/2` 保留原字面串以确保 W003/W004 normalized cache 字节兼容）。
+  - **R3 本次实跑验证（按 `verification-reuse`，Python 3.12.16）**：6 个修改运行时模块 `mypy --strict` 0 issues；`tests/unit/test_w038_dialects.py` 8/8 通过（含 `PYTHONHASHSEED=1,2,42` 三种子复核 `R3-02`）；`tests/contracts/test_w038_dehardcoding.py` 新增 `test_r3_diffusion_cut_rejected_and_query_provenance_matches_dialect` + `test_sd_split_axis_and_neutral_connectivity_coverage_labels` + 完整 Stage 1–6 端到端 `test_full_pipeline_generic_profile_sub_nm_dual_cut_passthrough_and_golden_free_stage6` 全部通过；既有 W005/W007 零退化回归（`tests/unit/test_w005_*.py` + `tests/contracts/test_w005_inputs.py` + `test_w005_contracts.py` + `test_w007_inputs.py`）306/306 通过（127.82s）。其余未触碰模块（`8d1e553` 已跑通的 W006/W008/W010/W018/W019/W026/W027/W029/W030 与 R27 边界集）按身份采信。
+- **下一步**：待用户授权后将本次 `R3-01`–`R3-05` 修复提交并推送至 `origin/codex/w038-profile-dehardcoding`（不合并 `main`），供外部 review 会话复核；随后按 D3 另立独立 `W` 任务实施 ASAP7 风格合成样本包与双入口对照验证。
 
 ## Review 结论（reviewer）
 

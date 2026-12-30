@@ -67,7 +67,11 @@ def _region_record(response: Response, polygon: Polygon, record_id: str, ordinal
                    request: FrozenMap, request_index: int, request_source: SourceFile,
                    dialect_source: SourceFile, geometry: FrozenMap,
                    derived_source: SourceFile, registry_entry: FrozenMap, registry_index: int,
-                   joined: FrozenMap, capability: str) -> FrozenMap:
+                   joined: FrozenMap, capability: str, *,
+                   axis_order: tuple[str, str] = ('y', 'x'),
+                   metres_per_unit: Fraction = Fraction(1, 1_000_000),
+                   raw_unit: str = 'micrometres/precision',
+                   is_legacy: bool = True) -> FrozenMap:
     text = response.text
     layer_source = text.location(polygon.layer_line)
     registry_source = _owner(derived_source, f'/derived_registry/{registry_index}', registry_entry)
@@ -78,6 +82,15 @@ def _region_record(response: Response, polygon: Polygon, record_id: str, ordinal
                            for token in (0, 1))
     conversion_sources = (precision_source, *vertex_sources, geometry_source)
     xs, ys = [p[0] for p in polygon.vertices], [p[1] for p in polygon.vertices]
+    if is_legacy:
+        vertices_derivation = 'raw(y,x) * 1000 / precision nm; preserve vertex order'
+        unit_derivation = 'dialect micrometres/precision converted to nm'
+    else:
+        scale_nm = metres_per_unit * 1_000_000_000
+        scale_str = str(scale_nm.numerator) if scale_nm.denominator == 1 else str(scale_nm)
+        axes_str = f'{axis_order[0]},{axis_order[1]}'
+        vertices_derivation = f'raw({axes_str}) * {scale_str} / precision nm; preserve vertex order'
+        unit_derivation = f'dialect {raw_unit} converted to nm'
     values: dict[str, object] = {
         'record_id': record_id,
         'derived_layer': polygon.layer,
@@ -96,9 +109,9 @@ def _region_record(response: Response, polygon: Polygon, record_id: str, ordinal
         'derived_layer': _derived('verbatim', layer_source, registry_source),
         'geometry_kind': _derived('prove four distinct axis-aligned rectangle corners', *vertex_sources, registry_source),
         'quality': _derived('lossless rectangle proof + selected dialect/derived registry, not raw token', *vertex_sources, registry_source),
-        'vertices_nm': _derived('raw(y,x) * 1000 / precision nm; preserve vertex order', *conversion_sources),
+        'vertices_nm': _derived(vertices_derivation, *conversion_sources),
         'bbox_nm': _derived('extrema of proven exact vertices', *conversion_sources),
-        'unit': _derived('dialect micrometres/precision converted to nm', precision_source, geometry_source),
+        'unit': _derived(unit_derivation, precision_source, geometry_source),
         'precision': _derived('positive exact geometry precision', precision_source, geometry_source),
         'metadata_opaque': _derived('verbatim unknown metadata semantics', *(text.location(i) for i in response.metadata_lines)),
         'section_header_opaque': _derived('verbatim; count meanings unverified', text.location(polygon.section_line)),
@@ -266,7 +279,9 @@ def parse_query(raw: tuple[SourceFile, ...], header: FrozenMap, requests: Source
                 text.fail('DerivedCapabilityMismatch', 'derived layer cannot carry requested identity kind', polygon.layer_line, 'binding')
             region_records[capability].append(_region_record(
                 response, polygon, ids[ordinal], ordinal, request, request_index, requests,
-                dialect, geometry, derived_source, entry, registry_index, identities[identity], capability))
+                dialect, geometry, derived_source, entry, registry_index, identities[identity], capability,
+                axis_order=spec.raw_axis_order, metres_per_unit=spec.metres_per_unit,
+                raw_unit=spec.raw_unit, is_legacy=spec.is_legacy))
         opaque.append(freeze_map({'source': {'path': uri, 'sha256': text.source.sha256},
                                   'count_header': text.location(2), 'timestamp': response.timestamp}))
     region_paths = {uri for uri, capability in declarations.items() if capability in region_records}

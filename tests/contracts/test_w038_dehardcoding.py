@@ -1228,3 +1228,40 @@ def test_synthetic_pdk_declared_rejected_by_read_inputs(tmp_path: Path) -> None:
     assert result.status == 'error'
     assert any(issue.code == 'EvidenceStatusConflict' for issue in result.issues), result.issues
 
+
+def test_r3_diffusion_cut_rejected_and_query_provenance_matches_dialect(tmp_path: Path) -> None:
+    """R3-01 & R3-05: diffusion cut is rejected at schema admission; (x,y) query provenance records raw(x,y)."""
+    from layauto_v2.importers.reader import read_inputs
+
+    # R3-05: read_inputs on generic (x,y) dialect records raw(x,y) provenance (never hardcoded raw(y,x))
+    root_ok = _materialize_generic_cell(tmp_path / 'prov_ok')
+    res_ok = read_inputs(root_ok / 'site_config.yaml')
+    assert res_ok.status == 'success', res_ok.issues
+    assert res_ok.value is not None
+    query = res_ok.value['query']
+    for cap in ('device_regions', 'net_regions'):
+        for rec in query[cap]['records']:
+            v_deriv = rec['field_sources']['vertices_nm']['derivation']
+            u_deriv = rec['field_sources']['unit']['derivation']
+            assert v_deriv.startswith('raw(x,y) * 1000 / precision nm'), v_deriv
+            assert 'raw(y,x)' not in v_deriv
+            assert 'micrometres / precision' in u_deriv
+
+    # R3-01: Adding a cut layer targeting diffusion layer ACT MUST be rejected at Stage 1 admission
+    root_diff_cut = _materialize_generic_cell(tmp_path / 'diff_cut')
+    drawn_path = root_diff_cut / 'tech/drawn.json'
+    drawn_doc = json.loads(drawn_path.read_text(encoding='utf-8'))
+    drawn_doc['layers'].append({
+        'name': 'ACTCUT',
+        'stream_key': {'element': 'BOUNDARY', 'layer': 99, 'datatype': 0},
+        'purpose': 'drawing', 'tier': 'A', 'role': 'cut',
+        'lifecycle': 'preserve_drawn', 'edit_policy': 'no_direct_edit',
+        'projection_kind': 'none', 'derived_layer_refs': [],
+        'cut_target': 'ACT', 'effective_geometry_operator': 'rectangle_set_difference/1',
+    })
+    drawn_path.write_text(json.dumps(drawn_doc, indent=2) + '\n', encoding='utf-8')
+    res_cut = read_inputs(root_diff_cut / 'site_config.yaml')
+    assert res_cut.status == 'error'
+    assert any(issue.code == 'LayerMapConflict' for issue in res_cut.issues), res_cut.issues
+
+

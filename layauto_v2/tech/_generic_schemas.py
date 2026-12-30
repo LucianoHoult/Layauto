@@ -623,6 +623,14 @@ def validate_generic_payload(doc: FrozenMap, kind: str) -> None:
                 raise s.SchemaError(f'/models/{name}/parameter_axes', 'model must declare core five FinFET axes', 'ModelDeclarationConflict')
             if len(set(axes.values())) != len(axes):
                 raise s.SchemaError(f'/models/{name}/parameter_axes', 'duplicate semantic axis in model', 'ModelDeclarationConflict')
+            guaranteed = set(req) | set(defaults)
+            for param_name, axis_name in axes.items():
+                if axis_name in _CORE_REQUIRED_AXES and param_name not in guaranteed:
+                    raise s.SchemaError(
+                        f'/models/{name}/optional_parameters',
+                        f'core axis {axis_name!r} parameter {param_name!r} must be in required_parameters or default_parameters',
+                        'ModelDeclarationConflict',
+                    )
         fin = s._map(doc['fin_count_profile'])
         w = Fraction(fin['fin_width_nm']) if type(fin['fin_width_nm']) is int else rational(fin['fin_width_nm'])
         p = Fraction(fin['fin_pitch_nm']) if type(fin['fin_pitch_nm']) is int else rational(fin['fin_pitch_nm'])
@@ -767,9 +775,9 @@ def validate_generic_tech_cross_fields(tech: FrozenMap) -> None:
         if role == 'cut':
             if (not cut_fields <= set(layer)
                     or s._str(layer['cut_target']) not in layers
-                    or layers[s._str(layer['cut_target'])]['role'] not in conductor_roles
+                    or layers[s._str(layer['cut_target'])]['role'] not in ('interconnect', 'gate')
                     or layer['effective_geometry_operator'] not in operators):
-                raise s.SchemaError(f'/drawn/layers/{name}', 'cut target/operator reference invalid', 'LayerMapConflict')
+                raise s.SchemaError(f'/drawn/layers/{name}', 'cut target/operator reference invalid (cut_target must be interconnect or gate)', 'LayerMapConflict')
             cut_targets.add(s._str(layer['cut_target']))
         elif cut_fields & set(layer):
             raise s.SchemaError(f'/drawn/layers/{name}', 'cut fields on noncut layer')
@@ -797,6 +805,17 @@ def validate_generic_tech_cross_fields(tech: FrozenMap) -> None:
     for model_name, model_value in models.items():
         model_doc = s._map(model_value)
         axes = s._map(model_doc['parameter_axes'])
+        if cdl_dialect.parameter_key_case == 'insensitive':
+            seen_lower: dict[str, str] = {}
+            for param_key in sorted(axes):
+                low = param_key.lower()
+                if low in seen_lower:
+                    raise s.SchemaError(
+                        f'/physical/models/{model_name}/parameter_axes/{param_key}',
+                        f'case-colliding parameter names {seen_lower[low]!r} and {param_key!r} under case-insensitive CDL dialect',
+                        'ModelDeclarationConflict',
+                    )
+                seen_lower[low] = param_key
         defaults = s._map(model_doc['default_parameters'])
         allowed_tokens_map = s._map(model_doc['allowed_tokens']) if 'allowed_tokens' in model_doc else None
         if allowed_tokens_map is not None:
