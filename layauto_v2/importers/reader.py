@@ -1,9 +1,12 @@
 """Read and bind the supported synthetic input subset, without a pipeline."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import os
 from pathlib import Path
+import stat
 from collections.abc import Generator
 from typing import NoReturn
 
@@ -21,15 +24,81 @@ _OWNERS = ('drawn', 'derived', 'physical', 'formats', 'coordinate', 'rules')
 _CAPABILITIES = ('instance_xref', 'net_xref', 'device_regions', 'net_regions')
 
 
+def _resolve_posix(path: Path) -> Path:
+    sep = '/'
+    filename = os.fspath(path)
+    if not filename.startswith(sep):
+        filename = os.path.join(os.getcwd(), filename)
+    rest: list[str | None] = list(reversed(filename.split(sep)))
+    part_count = len(rest)
+    resolved = sep
+    seen: dict[str, str | None] = {}
+
+    while part_count:
+        name = rest.pop()
+        if name is None:
+            marker = rest.pop()
+            if marker is not None:
+                seen[marker] = resolved
+            continue
+        part_count -= 1
+        if not name or name == '.':
+            continue
+        if name == '..':
+            resolved = resolved[:resolved.rindex(sep)] or sep
+            continue
+        newpath = resolved + name if resolved == sep else resolved + sep + name
+        try:
+            st_mode = os.lstat(newpath).st_mode
+            if not stat.S_ISLNK(st_mode):
+                resolved = newpath
+                continue
+            if newpath in seen:
+                cached = seen[newpath]
+                if cached is not None:
+                    resolved = cached
+                    continue
+                raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), newpath)
+            target = os.readlink(newpath)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise
+            resolved = newpath
+            continue
+        if target.startswith(sep):
+            resolved = sep
+        seen[newpath] = None
+        rest.append(newpath)
+        rest.append(None)
+        target_parts = target.split(sep)[::-1]
+        rest.extend(target_parts)
+        part_count += len(target_parts)
+
+    return Path(resolved)
+
+
 def _resolve(path: Path) -> Path:
+    if os.name == 'posix':
+        return _resolve_posix(path)
     try:
-        return path.resolve()
+        try:
+            return path.resolve(strict=True)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise
+        resolved = path.resolve(strict=False)
+        try:
+            resolved.resolve(strict=True)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise
+        return resolved
     except RuntimeError as exc:
-        # Python 3.10/3.12 pathlib uses RuntimeError for a filesystem symlink loop.
+        # Python 3.10-3.12 pathlib uses RuntimeError for a filesystem symlink loop.
         # Preserve unrelated unexpected exceptions, including injected failures.
         if not str(exc).startswith('Symlink loop from '):
             raise
-        raise OSError(str(exc)) from exc
+        raise OSError(errno.ELOOP, str(exc)) from exc
 
 
 class _Files:
@@ -398,5 +467,5 @@ def read_inputs(site_path: Path, *, tool_run_id: str | None = None) -> ParseResu
         try:
             request = parser.requests.send(response)
         except StopIteration as done:
-            result = done.value
-            return result
+            completed: ParseResult = done.value
+            return completed

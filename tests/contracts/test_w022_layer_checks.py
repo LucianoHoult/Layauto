@@ -1,6 +1,7 @@
 """Full-run layer checks, independent source geometry and policy failure witnesses."""
 from collections import Counter
 from dataclasses import FrozenInstanceError, replace
+import sys
 from unittest.mock import PropertyMock, patch
 
 import pytest
@@ -104,7 +105,7 @@ def test_partial_retains_supported_checks_and_single_capture(partial, full):
     assert issue.source == poly.initialization.projection.declaration
     assert issue.source.field == '/coordinate_projection/layers/POLY'
     assert partial.candidate.capture_binding != full.candidate.capture_binding
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError if sys.version_info >= (3, 13) else ValueError, match='init=False'):
         replace(partial, layers=full.layers)
     with pytest.raises(TypeError):
         full.layers['POLY'] = poly
