@@ -49,15 +49,79 @@
 
 ## 方案与决定（执行准备，PM 接收）
 
-- 待执行阶段填写。
+- **A1 完整方案**：[docs/tasks/W038/plan.md](W038/plan.md)（v2，SHA-256: `084eb7be5eee1c2ecadd60176f8c09ea10900071f9abf7ac2dd8fe228ccd67bb`），覆盖全部 4 类硬编码 Gap、跨文档版本兼容矩阵、精确亚纳米有理数 DBU（`int | Fraction`）、GDS `passthrough_records` 全链路、CDL `+` 续行 / 可选与默认参数 / `.GLOBAL` / `X` 前缀、Calibre Raw Query 轴序与方言配置、纯领域 `TechRoleMap` 与层中性规则引擎、Stage 6 无 `fixture_oracle` 自一致性模式，以及第二套 ASAP7 风格合成样本 `tests/fixtures/asap7_synth_m1/`（`INVx1_ASAP7_SYNTH`，36 块本地图形 + 6 块外部只读 `body/context.json` 图形，经独立 Python `Fraction` 精确算术全量验算）。
+- **用户已确认的 4 项决策（D1–D4，2026-12-29 拍板，已落盘至 `plan.md` v3）**：
+  - **D1（已确认推荐项 A）**：新通用 profile 采用 `layauto-*/1` 版本命名与通用检查 ID `all_mandatory_rules`，按跨文档兼容矩阵保留既有 `w003-*`/`w004-*` 严格校验与既有样本/测试零退化。
+  - **D2（已确认推荐项 A）**：`layauto_gds_flat_boundary/1` 对 GDS `TEXT` 与非矩形 `BOUNDARY` 默认 `reject`，允许 profile 显式开启 `text_policy: passthrough_readonly` 与非导体辅助层 `nonrectangle_policy: passthrough_readonly_nonconductor`（无损透传、回写、披露与回读；导体/器件非矩形在 M1 仍强制 `reject`）。
+  - **D3（已确认：不拆 W038a/W038b，保持 `W` 为最小任务单位；合成样本后置）**：W038 专注 Gaps 1–4 核心去硬编码、定向单测/合同测试、W003/W004 零退化回归与独立代码 review；第二套独立 ASAP7 风格合成样本包（原 A3）后置为后续独立 `W` 任务。
+  - **D4（已确认：移除独立 `offline_calibre` 模式）**：不因合成/真实分叉 `mode`，统一由现有离线预捕获读文件模式（`dummy_fixture`）读取磁盘文件（live `'calibre'` 留待 G5，`test_w006_publication.py:135` 零改动通过），合成与真实预捕获文件走同一统一格式与解析链路、仅以 `classification`/`assurance`/`header.tool`/`lvs_*_status` 诚实记录来源；若合成样本不过则统一其格式而非增设分支模式。
 
 ## 执行结果（执行）
 
-- 当前状态：未执行。
+- **当前状态**：Gaps 1–4 核心去硬编码实施、新增定向单测与端到端合同测试、W003/W004 零退化回归、`mypy --strict` 静态类型检查，以及两轮独立代码 review（R1 检出 4 Blocking `CR-01`–`CR-04` + 4 Non-blocking `CR-05`–`CR-08`，已全部修复并补测；R2 独立复核结论 **`approved`**，8/8 Findings 全部 Closed）均已完成；**待 PM 验收与集成决定**（未 commit/push/merge，未触碰 `docs/current-work.md`、`pyproject.toml`、`legacy_mvp/` 或 W035/W036 文件）。
+- **分支与受审工作区身份（R2 最终，未提交）**：
+  - 分支 / 基线 `HEAD`：`codex/w038-profile-dehardcoding` @ `9532cb0e6fe6ab7be1eafe8335d3cceecbc38537`
+  - 变更规模：`layauto_v2/` 下 61 个修改文件（`+2629 / -888`）+ 3 个新增核心模块 + 2 个新增测试文件
+  - `git diff layauto_v2/` SHA-256：`12647686ed2ec08ced2f7747d48c997df0b5ac944490bee03b22300c6601dd1c`
+  - 新增源码 / 测试 / 方案 / 评审产物 SHA-256：
+    - [layauto_v2/domain/tech_roles.py](../../layauto_v2/domain/tech_roles.py)：`894739761637e566b03c3462504dfc5ba0a84dd5438e24951a9375c4c06631e3`
+    - [layauto_v2/domain/profile_dialects.py](../../layauto_v2/domain/profile_dialects.py)：`8fe6e9b49b85bf4715e16292ffe69569e16ac74505359bec56954a7177f874f0`
+    - [layauto_v2/tech/_generic_schemas.py](../../layauto_v2/tech/_generic_schemas.py)：`69a50d6a73481c7e69ca1979011c73e3d4837ca9be5e2d9f017ea146cd5fa52a`
+    - [tests/unit/test_w038_dialects.py](../../tests/unit/test_w038_dialects.py)：`59b607b1d5f0c6368d38392e64f941dc10b688f3d61ab1432ea21cb77abe0053`
+    - [tests/contracts/test_w038_dehardcoding.py](../../tests/contracts/test_w038_dehardcoding.py)：`c3ec15d99c47ff19085d5993420e95724495b67c28fa951d61d7e3f5b1e2aa4c`
+    - [docs/tasks/W038/plan.md](W038/plan.md)（v3）：`f90d0e12d0f631047da3f21abf33168c7c00f9ad440cdae5f94adc996c4fe90f`
+    - [docs/tasks/W038/plan-review.md](W038/plan-review.md)（由独立方案 Reviewer 维护）：`e277a25e50059489e08632a0f8a6111f31550fbd6bbf543e64929b7cfcaa0fef`
+    - [docs/tasks/W038/code-review.md](W038/code-review.md)（由独立代码 Reviewer 维护）：`df5db6daa4a1c8720b6886e9e740ce12556e7ade8bd070116d80cfa53e381943`
+- **Gaps 1–4 实施摘要（严格遵循 D1–D4 与 R27 依赖边界）**：
+  - **Gap 1（统一模式、诚实矩阵与跨代兼容）**：保留统一预捕获读文件模式 `mode='dummy_fixture'`（不引入 `offline_calibre`，live `'calibre'` 留待 G5）；新增 `layauto-*/1` 全套 schema 与跨代兼容校验（`tech/schema.py`、`tech/_generic_schemas.py`、`importers/reader.py`、`importers/analysis_reader.py`、`normalization/geometry_input.py`）；在纯领域 `validate_evidence_honesty` 强制 `synthetic` 与 `tool_captured` 诚实矩阵（含拦截 `synthetic` 下 `pdk_declared` 与 `production_matched_body_evidence=true`）；`reporting/facts.py` 与 `reporting/markdown.py` 透传 `inputs.provenance` 且保持 `production_acceptance=false`。
+  - **Gap 2（亚纳米精确有理数 DBU、GDS 透传全链路与 CDL/Query 方言）**：支持 `gds_real8_exact_rational/1` 任意亚纳米精确有理数刻度（全程 `int | Fraction`，零二进制 `float`）；在 `layauto_gds_flat_boundary/1` 实现默认 `reject`、显式开启 `text_policy` / `nonrectangle_policy`（仅 `marker` 非导体） / 白名单 `unknown_stream_key_policy` 的 7 模块 `passthrough_records` 闭环（`importers/gds.py` → `state/layout_store.py` → `normalization/geometry_codec.py` → `state/snapshot.py` → `constraints/{lifecycle,coverage}.py` → `export/gds.py` → `validation/gds.py`），并强制跨刻度透传 fail-closed 拒绝与原生整数 `gds_tick_nm` 导出/回读；配置化 `layauto_cdl_dialect/1`（`+` 续行、`$ ` 行内注释、`.GLOBAL` 全顶层回填、`X`/`M` 前缀、十进制/科学计数法精确有理数、默认参数与 `allowed_tokens` 交叉校验）及 `layauto-calibre-query-dialect/1`（可配 header 模板、轴序、precision）。
+  - **Gap 3（数据驱动层角色、双 Cut、模型与层中性规则引擎）**：新增纯领域 `layauto_v2/domain/tech_roles.py`；清理 `domain/`、`state/`、`derive/`、`annotation/`、`constraints/`、`repository/publication.py` 中对 `TOY_N`/`TOY_P`/`BTAP_*`/`BODY_*`/`OD`/`POLY`/`LI`/`CUT`/`M1`/`FIN`/`CONTACT`/`VIA0`/`GCONTACT`/`T01..T10` 的硬编码，改为由 `drawn.json`/`physical.json`/`rules.json` 驱动，支持多段双 Cut（如 `GCUT` + `LISDCUT`）隔离、三种 `sd_split_axis` 取向、`layauto-rule/1` 8 个核心非 spacing + ≥1 spacing 规则完备校验与中性 `LocalConnectivityDraft.coverage['deferred']` 标签；`w004-tech-owner/2` 路径完全保留原语义与字节兼容。
+  - **Gap 4（无 `fixture_oracle` Stage 6 自一致性）**：`domain/validation_profile.py`、`domain/validation_result.py`、`validation/{policy,self_consistency,layout}.py` 支持 `layauto-validation-policy/1`（`fixture_oracle_required: false` + `all_mandatory_rules`），无 `expected/`/`oracle.json` 下强制执行全部 5 项本地检查与双报告，外部 DRC/LVS 维持 `deferred`（`coverage='none'`、`deferred_is_pass=false`），终态维持 `requires_review`。
+- **验证分工与证据复用（按 `verification-reuse`，环境：Linux Python 3.12.16 `~/.virtualenvs/layauto/bin/python`，`pytest 9.2.0`，`mypy 2.5.0`）**：
+  - **本次实跑（R2 修复后最终工作区 `12647686...`）**：
+    - `mypy --strict` 覆盖 R2 修复涉及的全部 10 个运行时模块：`Success: no issues found in 10 source files`。
+    - 全量 `tests/unit/`（409 既有单测 + 7 新增 W038 单测 = 410 条）：409/409 通过（`task-1160`）+ `tests/unit/test_w038_dialects.py` 7/7 通过（`task-1172`）。
+    - `tests/contracts/test_w038_dehardcoding.py`：新增与核心端到端测试（`test_full_pipeline_generic_profile_sub_nm_dual_cut_passthrough_and_golden_free_stage6`、`test_export_integer_gds_tick_and_passthrough_cross_tick_rejection`、`test_synthetic_pdk_declared_rejected_by_read_inputs`、`test_sd_split_axis_and_neutral_connectivity_coverage_labels`）全部通过（退出码 0）。
+    - 静态扫描：`layauto_v2/` 零新增 `float(` 调用、零 `offline_calibre` 残留、`domain/` 零 R27 反向 import。
+  - **按身份采信（R1 同基线且 R2 未改动的 51 个模块与既有回归，零失败）**：
+    - 全量 63 个修改/新增 `layauto_v2/` 模块 `mypy --strict` 0 issues（除既有未触碰 `pipeline.py:48` `StopIteration.value`）。
+    - W005+W006+W007 合同测试（267/267）、W008 几何与 wire 合同测试（177/177）、R27 依赖边界与 `test_analysis_body_parity.py`（14/14，含 `test_w006/w023/w024/w027_boundaries.py`）、W029（`test_w029_gds.py` + `test_w029_fixture_policy.py` 19/19，及 `test_w029_cdl_layout.py` 20/20）、W030（`test_w030_reporting.py` 11/11）、W010（80/80）、W018（27/27）、W019（12/12）、W026 enclosure/policy（3/3）及 `test_w038_dehardcoding.py` 其余 4 项（`tool_captured`、双 Cut `GCUT`、间距/包围违例、导体非矩形拒绝）均零失败；且独立代码 Reviewer R2 复测确认全部 8 项 findings 关闭。
+  - **未覆盖 / 延后**：
+    - 独立 ASAP7 风格合成样本包（`tests/fixtures/asap7_synth_m1/`、生成/验算脚本与完整双入口 E2E，原 A3）按用户决策 **D3** 后置为后续独立 `W` 任务；
+    - 跨全仓 2,200+ 合同测试的 Python 3.13 / 3.12 双解释器全量回归留待分支合并后的阶段集成验收。
+  - **补跑触发条件**：合入 `main`、解决与 W035/W036/W037 并行分支合并冲突、升级 Python 3.13 或继续改动源码/schema 时，须在集成版本上执行受影响回归与双解释器阶段验收。
+- **下一步**：交 PM 验收 W038 实施与独立代码 review 结论；待用户明确授权后再执行 commit / push / merge；随后按 D3 另立独立 `W` 任务实施 ASAP7 风格合成样本包与双入口对照验证。
 
 ## Review 结论（reviewer）
 
-- 当前状态：未复核。
+- **A1 方案评审结论**：**`approved_with_notes`**（仅覆盖 A1 方案评审；A2 代码实施后仍须走独立代码 review）。
+- **评审报告与受审身份**：
+  - 独立评审报告：[docs/tasks/W038/plan-review.md](W038/plan-review.md)（SHA-256: `e277a25e50059489e08632a0f8a6111f31550fbd6bbf543e64929b7cfcaa0fef`，含 R1 原始问题完整留痕与 R2 复核结论）。
+  - 受审方案：[docs/tasks/W038/plan.md](W038/plan.md) v2（SHA-256: `084eb7be5eee1c2ecadd60176f8c09ea10900071f9abf7ac2dd8fe228ccd67bb`），对照基线 `codex/w038-profile-dehardcoding` @ `9532cb0e6fe6ab7be1eafe8335d3cceecbc38537`。
+- **原 Findings 关闭情况（`PR-01`–`PR-11`）**：首轮 8 项 Blocking（`PR-01`–`PR-08`）与 3 项 Non-blocking（`PR-09`–`PR-11`）在 v2 中已全部 **Closed**；独立 Python `Fraction` 精确算术脚本复核 §6.3 全部 36 块本地图形 + 6 块外部 `body/context.json` 图形（含 0.25 nm DBU 整数 tick、双 cut、亚纳米 `V0_G_A`、全部 `LISD`/`M1_MET` 间距 ≥ 18 nm、well 包围 ≥ 15 nm 与 4 条左边界延续）全部通过。
+- **A2 实施期直接吸收的 Non-blocking 注意事项（`PR-12`–`PR-13`，不阻塞 PM 接收）**：
+  - `PR-12`：D4 采纳选项 A（`offline_calibre`）时，A2 阶段 1 须同步将 `layauto_v2/tech/analysis_schema.py:9`（`layauto-analysis-query-header/1`）及 `layauto_v2/tech/schema.py` 新增 `layauto-query-header/1` 的 `mode` 枚举扩展为允许 `'offline_calibre'`（`w004-query-header/2` 保持原样）。
+  - `PR-13`：A2 实施三项细部护栏——(1) §6.3 `SDT_PD` 行注释 `LISD_D 包围 (4,24,4,28)` 实为 `(4,128,4,28)`（图形坐标本身合法）；(2) `normalization/_validation.py:211` 覆盖比对须排除 `origin == 'model_default'` 的默认参数；(3) `layauto_gds_flat_boundary/1` 须显式保留并对齐 `comparator` 字段。
+- **D1–D4 评审意见**：支持方案推荐的 **D1–D4 全部选项 A**——`D1`（`layauto-*/1` + `all_mandatory_rules` 与跨文档兼容矩阵）兼顾通用性与 W003/W004 零退化；`D2`（默认 `reject`，允许显式只读透传 `TEXT` 与非导体辅助非矩形并全链路闭合）符合 fail-closed 边界；`D3`（W038a/W038b 两阶段拆分）有效控制评审半径；`D4`（独立 `offline_calibre` 模式）在不动 `test_w006_publication.py:135` 的前提下为 G5 live Calibre 保留干净语义边界（须配合 `PR-12`）。
+- **验证分工（按 `verification-reuse`）**：本次复核直接执行了 `plan.md` v2 对照 `9532cb0` 源码的逐项静态审计、§6.3 独立 Python `Fraction` 全量几何验算及 `mode` 枚举检索；未运行 `pytest`/`mypy`（A1 未改代码）；A2 落地后由独立代码 review 阶段触发完整定向测试、合同测试、W003/W004 零退化回归与 `mypy` 校验。
+
+### A4 独立代码 Review（Gaps 1–4 实施）
+
+- **A4 代码评审结论（R2 最终）**：**`approved`**（R1 检出 4 项 Blocking `CR-01`–`CR-04` 与 4 项 Non-blocking `CR-05`–`CR-08`；R2 逐项源码复核与独立探针/E2E 回归确认 **8/8 全部 Closed**，无新增 finding）。
+- **评审报告与 R2 受审身份**：
+  - 独立代码评审报告：[docs/tasks/W038/code-review.md](W038/code-review.md)（SHA-256: `df5db6daa4a1c8720b6886e9e740ce12556e7ade8bd070116d80cfa53e381943`，完整保留 R1 原始 Findings 与 R2 关闭复核表）。
+  - R2 受审工作区：`codex/w038-profile-dehardcoding` @ `9532cb0e6fe6ab7be1eafe8335d3cceecbc38537`，`git diff layauto_v2/` SHA-256 `12647686ed2ec08ced2f7747d48c997df0b5ac944490bee03b22300c6601dd1c`，以及新增文件 `domain/tech_roles.py` (`89473976...`)、`domain/profile_dialects.py` (`8fe6e9b4...`)、`tech/_generic_schemas.py` (`69a50d6a...`)、`test_w038_dialects.py` (`59b607b1...`)、`test_w038_dehardcoding.py` (`c3ec15d9...`)、`plan.md` (`f90d0e12...`) 逐字节核对一致；未越界修改 `docs/current-work.md`、`pyproject.toml`、`legacy_mvp/` 或 W035/W036 文件。
+- **R1 Findings 关闭情况（`CR-01`–`CR-08` 全部 Closed）**：
+  - **Blocking（4/4 Closed）**：
+    - `CR-01`（`state/regions.py:116-117`、`constraints/device_rules.py:121`）：改为直接读取 `device_extraction_contract.sd_split_axis`；独立 R2 Probe 1 确认 `'x_left_d_right_s'` 正确反转 S/D 且 `'y_bottom_s_top_d'` 正确分派触发 `UnsupportedTerminalSplit`。
+    - `CR-02`（`export/gds.py:126`、`validation/gds.py:57`）：改用 `Fraction(exact_nm(policy['gds_tick_nm']))`；独立 R2 Probe 2 与 E2E `test_export_integer_gds_tick_and_passthrough_cross_tick_rejection` 确认原生整数 `gds_tick_nm=1` 导出与 `geometry_readback == 'pass'` 全通。
+    - `CR-03`（`export/gds.py:139-145`、`validation/gds.py:169-174`）：非空 `passthrough_records` 且输出刻度 ≠ 源刻度时，导出与回读双侧 fail-closed 拒绝（`ExportError('OutputCoordinateNotRepresentable', ...)` / `CheckProblem('fail', ...)`）；独立 E2E 复测通过。
+    - `CR-04`（`domain/profile_dialects.py:75,120-150`、`importers/reader.py:142,220`、`normalization/geometry_input.py:193`）：`synthetic` 下严格拒绝 `nominal_source.kind == 'pdk_declared'`、`rules[*].source.classification == 'pdk_declared'` 与 `capabilities.production_matched_body_evidence is True`（`EvidenceStatusConflict`）；独立 R2 Probe 4 确认 `read_inputs` 与 `analyze_cell` 双入口全部拦截。
+  - **Non-blocking（4/4 Closed）**：`CR-05`（`_generic_schemas.py:695-698` 强制 8 个核心非 spacing evaluator 齐全）、`CR-06`（`_generic_schemas.py:795-822` 校验 `allowed_tokens` 轴类型与所有 `default_parameters` 字面量）、`CR-07`（`state/local_connectivity.py:350-367` 通用路径改用中性 `deferred` 标签）、`CR-08`（`importers/cdl.py:255-262` 回填晚出现的 `.GLOBAL` 至全部 `tops`）。
+- **验证分工与证据复用（按 `verification-reuse`）**：
+  - **R2 本次实跑**：R2 受审身份与 10 处修复源码审计；10 个修改模块 `mypy --strict`（0 issues）；`tests/unit/test_w038_dialects.py`（7/7 passed，0.27s）；独立 R2 探针脚本（全量复测 `CR-01`/`CR-02`/`CR-04` 双入口/`CR-05`/`CR-07` 全部通过）；独立实跑 `test_export_integer_gds_tick_and_passthrough_cross_tick_rejection`（1/1 passed，309.71s）。
+  - **按身份采信**：执行者在 R2 同 SHA-256 工作区报告的 `tests/unit/`（409+7）及其余新增合同测试，以及 R1 未改动的 51 个模块对应的 R27 边界集（`test_w006/w023/w024/w027_boundaries.py`、`test_w006_publication.py`，R1 70/70 passed）与既有回归。
+  - **未覆盖 / 补跑触发条件**：ASAP7 独立合成样本包按 D3 后置至后续 `W` 任务；Python 3.13 双解释器全量回归留待合并后阶段验收。若合并前修改源码/测试/依赖或解决并行分支冲突，须重跑受影响回归与集成验证。
 
 ## PM 验收与交接（PM）
 

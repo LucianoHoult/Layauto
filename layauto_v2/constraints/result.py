@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from fractions import Fraction
 from math import isqrt
 from typing import Literal
 
@@ -30,8 +31,8 @@ class PairMeasurement:
     second: ShapeWitness
     dx_dbu: int
     dy_dbu: int
-    nm_per_dbu: int
-    threshold_nm: int
+    nm_per_dbu: int | Fraction
+    threshold_nm: int | Fraction
     same_layer_contact: bool
 
     @property
@@ -39,7 +40,7 @@ class PairMeasurement:
         return self.dx_dbu ** 2 + self.dy_dbu ** 2
 
     @property
-    def distance_squared_nm2(self) -> int:
+    def distance_squared_nm2(self) -> int | Fraction:
         return self.distance_squared_dbu2 * self.nm_per_dbu ** 2
 
     @property
@@ -49,11 +50,17 @@ class PairMeasurement:
         return 'violation' if self.distance_squared_nm2 < self.threshold_nm ** 2 else 'pass'
 
     @property
-    def distance_nm(self) -> int | None:
-        """Exact integral distance if available; the squared value is always exact."""
+    def distance_nm(self) -> int | Fraction | None:
+        """Exact integral or rational distance if available; squared value is always exact."""
         squared = self.distance_squared_nm2
-        root = isqrt(squared)
-        return root if root * root == squared else None
+        if type(squared) is int:
+            root = isqrt(squared)
+            return root if root * root == squared else None
+        assert isinstance(squared, Fraction)
+        rn, rd = isqrt(squared.numerator), isqrt(squared.denominator)
+        if rn * rn == squared.numerator and rd * rd == squared.denominator:
+            return Fraction(rn, rd)
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +102,7 @@ class RuleCheck:
     rule: RuleRecord | MissingRule
     status: RuleStatus
     pairs: tuple[PairMeasurement, ...] = ()
-    threshold_nm: int | None = None
+    threshold_nm: int | Fraction | None = None
     issue: RuleIssue | None = None
     policy_action: str | None = None
     operands: tuple[tuple[ShapeWitness, ...], ...] = ()

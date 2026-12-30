@@ -1,5 +1,6 @@
 """Independent analysis annotation binding, never a normalization receipt."""
 from dataclasses import dataclass, fields
+from fractions import Fraction
 from .codec import FrozenMap, digest
 from .evidence import EvidenceRecord, SourceRef
 from .geometry import GeometryRef, GeometryRecordId, mapping, sequence
@@ -17,7 +18,7 @@ class AnalysisAnnotationBinding:
     geometry_ref: GeometryRef
     unit_ref: GeometryRef
     partition_ref: GeometryRef
-    tick_nm: int
+    tick_nm: int | Fraction
     top: str
     source_cell: CellId
     source_digest: str

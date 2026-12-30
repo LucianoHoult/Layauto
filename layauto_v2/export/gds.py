@@ -99,10 +99,13 @@ def _boundaries(snapshot: BaselineSnapshot, geometry: FrozenMap, top: str,
 
 def encode_gds(snapshot: BaselineSnapshot, formats: FrozenMap, policy: FrozenMap) -> bytes:
     """Emit deterministic GDSII for the checked single-cell geometry capability."""
+    from layauto_v2.domain.profile_dialects import SUPPORTED_UNIT_CONTRACTS, resolve_gds_capability
     with at('/tech/formats/geometry_capability'):
         capability = mapping(formats['geometry_capability'])
-        if (capability['id'] != 'flat_boundary_rectangles/1' or capability['stream'] != 'GDSII'
-                or capability['version'] != 600 or capability['supported_elements'] != ('BOUNDARY',)):
+        if capability['stream'] != 'GDSII':
+            raise ValueError('unsupported stream capability')
+        cap_spec = resolve_gds_capability(formats)
+        if cap_spec.is_legacy and (capability['version'] != 600 or capability['supported_elements'] != ('BOUNDARY',)):
             raise ValueError('unsupported stream capability')
     with at('/geometry'):
         geometry = mapping(snapshot.state['geometry'])
@@ -114,17 +117,43 @@ def encode_gds(snapshot: BaselineSnapshot, formats: FrozenMap, policy: FrozenMap
         declared = mapping(geometry['units'])
         units = UnitBinding(mapping(declared['contract']), mapping(declared['encoded']),
                             ref_from_location(mapping(declared['source'])))
-        if units.contract != formats['unit_scale_contract'] or units.contract['id'] != 'toy_gds_real8_nm/1':
+        if units.contract != formats['unit_scale_contract'] or units.contract['id'] not in SUPPORTED_UNIT_CONTRACTS:
             raise ValueError('snapshot and frozen tech unit contracts differ or are unsupported')
     with at('/policies/export_policy'):
+        from layauto_v2.domain.tech_roles import exact_nm
         if policy['unit_equivalence_contract'] != units.contract['id'] or policy['rounding'] != 'forbidden':
             raise ValueError('export policy does not bind the exact unit contract')
-        tick_nm = rational(policy['gds_tick_nm'])
+        tick_nm = Fraction(exact_nm(policy['gds_tick_nm']))
         metres = tick_nm / 1_000_000_000
         scale = _real8(metres / rational(units.contract['nominal_user_unit_m'])) + _real8(metres)
     boundaries = _boundaries(snapshot, geometry, top, units, tick_nm)
+    passthrough_chunks: list[bytes] = []
+    if not cap_spec.is_legacy:
+        header_version = (
+            integer(geometry['stream_version'])
+            if cap_spec.output_version == 'preserve_source'
+            else cap_spec.output_version
+        )
+        if header_version not in cap_spec.allowed_versions:
+            raise ValueError('output GDS version is outside allowed_versions')
+        passthrough_seq = sequence(geometry.get('passthrough_records', ()))
+        if passthrough_seq and tick_nm != units.nominal_tick_m * 1_000_000_000:
+            raise ExportError(
+                'OutputCoordinateNotRepresentable',
+                '/policies/export_policy/gds_tick_nm',
+                'passthrough records cannot be exported across differing GDS output tick',
+            )
+        for item in passthrough_seq:
+            prow = mapping(item)
+            raw_bytes = prow['raw_bytes']
+            if type(raw_bytes) is not bytes:
+                raise ValueError('passthrough record requires raw bytes')
+            passthrough_chunks.append(raw_bytes)
+        passthrough_chunks.sort()
+    else:
+        header_version = 600
     # Library label and creation/modification dates are serializer metadata.
     dates = struct.pack('>12h', *(2000, 1, 1, 0, 0, 0) * 2)
-    return b''.join((_record(0, 2, struct.pack('>h', 600)), _record(1, 2, dates),
+    return b''.join((_record(0, 2, struct.pack('>h', header_version)), _record(1, 2, dates),
                      _record(2, 6, b'LAYAUTO'), _record(3, 5, scale), _record(5, 2, dates),
-                     _record(6, 6, name), *boundaries, _record(7), _record(4)))
+                     _record(6, 6, name), *boundaries, *passthrough_chunks, _record(7), _record(4)))

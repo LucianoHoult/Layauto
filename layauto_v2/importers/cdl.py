@@ -1,43 +1,101 @@
-"""Strict case-sensitive toy_literal_cdl/1 parser with exact lexeme evidence.
+"""Data-driven CDL parser supporting toy_literal_cdl/1 and layauto_cdl_dialect/1.
 
-Written from the declared grammar. Legacy tokenization was inspected but its
-float parsing, ignored records, implicit defaults and single-top collapse are
-not carried into this implementation.
+Written from the declared grammar without binary float parsing or implicit defaults.
 """
 from __future__ import annotations
 
 import hashlib
 import re
-from fractions import Fraction
 from typing import NoReturn
 
 from layauto_v2.domain.codec import FrozenMap, freeze_map
 from layauto_v2.domain.evidence import SourceFile
+from layauto_v2.domain.profile_dialects import (
+    CdlLiteralError, parse_cdl_literal, resolve_cdl_dialect, strip_cdl_inline_comment,
+)
 from layauto_v2.domain.results import Category, InputError
-from ._access import exact, integer, mapping, sequence, string
-
-_IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z0-9_]*\Z')
-_POSITIVE = re.compile(r'[1-9][0-9]*\Z')
-_LENGTH = re.compile(r'([1-9][0-9]*)n\Z')
+from ._access import integer, mapping, sequence, string
 
 
 def parse_cdl(source: SourceFile, tech: FrozenMap) -> FrozenMap:
     """Return all top documents; never compare source/target or admit NF=1."""
     formats = mapping(tech['formats'])
-    profile = mapping(formats['cdl_dialect'])
     limits = mapping(formats['limits'])
-    if profile['id'] != 'toy_literal_cdl/1':
-        raise InputError('unsupported', 'UnsupportedCdlProfile', 'unimplemented CDL profile', source.ref())
+    try:
+        dialect = resolve_cdl_dialect(formats)
+    except ValueError as exc:
+        raise InputError('unsupported', 'UnsupportedCdlProfile', 'unimplemented CDL profile', source.ref()) from exc
     if len(source.data) > integer(limits['max_bytes_per_text_file']):
         raise InputError('parse', 'TextSizeExceeded', 'CDL text byte limit exceeded', source.ref())
     try:
-        text = source.data.decode('utf-8')
+        text_content = source.data.decode('utf-8')
     except UnicodeDecodeError as exc:
         raise InputError('parse', 'InvalidTextEncoding', 'CDL is not UTF-8', source.ref(byte_offset=exc.start)) from exc
     models = mapping(mapping(tech['physical'])['models'])
-    suffix = exact(mapping(profile['numeric_suffixes'])['n'])
+    id_re = dialect.identifier_re
+
+    # First pass: read physical lines, check control characters, and group + continuations.
+    phys_lines: list[tuple[int, str, int]] = []
+    offset = 0
+    for line_no, with_ending in enumerate(text_content.splitlines(keepends=True), 1):
+        raw_line = with_ending.rstrip('\r\n')
+        if any(ord(ch) < 32 and ch != '\t' for ch in raw_line):
+            raise InputError('parse', 'InvalidCdlCharacter', 'control character outside CDL whitespace',
+                             source.ref(line=line_no, column=1, byte_offset=offset))
+        phys_lines.append((line_no, raw_line, offset))
+        offset += len(with_ending.encode('utf-8'))
+
+    def fail_at(line_no: int, raw_line: str, line_offset: int, code: str, message: str,
+                category: Category = 'parse', column: int = 1) -> NoReturn:
+        raise InputError(category, code, message, source.ref(
+            line=line_no, column=column,
+            byte_offset=line_offset + len(raw_line[:column - 1].encode('utf-8')),
+        ))
+
+    def loc_at(line_no: int, raw_line: str, line_offset: int, token: str, column: int) -> dict[str, object]:
+        return {
+            'uri': source.uri, 'sha256': source.sha256, 'line': line_no, 'column': column,
+            'byte_offset': line_offset + len(raw_line[:column - 1].encode('utf-8')), 'lexeme': token,
+        }
+
+    # Build logical records: each item is (lines_tuple, tokens_with_meta)
+    # where each token meta is (token_str, line_no, raw_line, line_offset, column_1based).
+    logical_records: list[tuple[tuple[int, ...], str, int, list[tuple[str, int, str, int, int]]]] = []
+    for line_no, raw_line, line_offset in phys_lines:
+        cleaned = strip_cdl_inline_comment(raw_line, dialect)
+        stripped = cleaned.strip()
+        if not stripped:
+            continue
+        if stripped.startswith('*'):
+            if not dialect.full_line_star:
+                fail_at(line_no, raw_line, line_offset, 'InvalidCdlStructure', 'star comments disabled in dialect')
+            continue
+        if stripped.startswith('+'):
+            if dialect.continuation == 'unsupported':
+                fail_at(line_no, raw_line, line_offset, 'UnsupportedCdlContinuation',
+                        'continuation is outside selected dialect', 'unsupported')
+            if not logical_records:
+                fail_at(line_no, raw_line, line_offset, 'InvalidCdlStructure',
+                        'leading continuation without preceding logical record')
+            plus_idx = cleaned.index('+')
+            rest = cleaned[plus_idx + 1:]
+            cont_tokens = [
+                (m.group(), line_no, raw_line, line_offset, plus_idx + 2 + m.start())
+                for m in re.finditer(r'\S+', rest)
+            ]
+            prev_lines, prev_raw, prev_off, prev_tokens = logical_records[-1]
+            logical_records[-1] = (prev_lines + (line_no,), prev_raw, prev_off, prev_tokens + cont_tokens)
+            continue
+        tokens = [
+            (m.group(), line_no, raw_line, line_offset, m.start() + 1)
+            for m in re.finditer(r'\S+', cleaned)
+        ]
+        logical_records.append(((line_no,), raw_line, line_offset, tokens))
+
     tops: list[dict[str, object]] = []
     names: set[str] = set()
+    global_names: list[str] = []
+    global_sources: list[dict[str, object]] = []
     devices: list[dict[str, object]] = []
     device_names: set[str] = set()
     current_name: str | None = None
@@ -45,128 +103,168 @@ def parse_cdl(source: SourceFile, tech: FrozenMap) -> FrozenMap:
     start_line = 0
     top_sources: dict[str, object] = {}
     record_count = 0
-    offset = 0
-    line_number = 1
-    raw_line = ''
+    max_records = integer(limits['max_records'])
 
-    def fail(code: str, message: str, category: Category = 'parse', column: int = 1) -> NoReturn:
-        raise InputError(category, code, message, source.ref(line=line_number, column=column,
-                         byte_offset=offset + len(raw_line[:column - 1].encode('utf-8'))))
-
-    def identifier(value: str) -> None:
-        if _IDENTIFIER.fullmatch(value) is None:
-            fail('InvalidCdlIdentifier', f'unsupported identifier {value!r}', 'unsupported')
-
-    def location(token: str, column: int) -> dict[str, object]:
-        return {'uri': source.uri, 'sha256': source.sha256, 'line': line_number,
-                'column': column, 'byte_offset': offset + len(raw_line[:column - 1].encode('utf-8')),
-                'lexeme': token}
-
-    for line_number, with_ending in enumerate(text.splitlines(keepends=True), 1):
-        raw_line = with_ending.rstrip('\r\n')
-        if any(ord(ch) < 32 and ch != '\t' for ch in raw_line):
-            fail('InvalidCdlCharacter', 'control character outside CDL whitespace')
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith('*'):
-            offset += len(with_ending.encode('utf-8'))
-            continue
+    for rec_lines, start_raw, start_off, tokens in logical_records:
         record_count += 1
-        if record_count > integer(limits['max_records']):
-            fail('RecordLimitExceeded', 'CDL logical record limit exceeded')
-        matches = list(re.finditer(r'\S+', raw_line))
-        tokens = [match.group() for match in matches]
-        first = tokens[0]
-        if first == '.SUBCKT':
+        first_tok, first_line, first_raw, first_off, first_col = tokens[0]
+        if record_count > max_records:
+            fail_at(first_line, first_raw, first_off, 'RecordLimitExceeded', 'CDL logical record limit exceeded')
+
+        def check_id(tok: str, lno: int, rline: str, loff: int, col: int) -> None:
+            if id_re.fullmatch(tok) is None:
+                fail_at(lno, rline, loff, 'InvalidCdlIdentifier', f'unsupported identifier {tok!r}', 'unsupported', col)
+
+        directive = first_tok.upper() if dialect.directive_case == 'insensitive' else first_tok
+        if directive == '.SUBCKT':
             if current_name is not None or len(tokens) < 2:
-                fail('InvalidCdlStructure', 'nested or incomplete .SUBCKT')
-            current_name = tokens[1]
-            for token in tokens[1:]:
-                identifier(token)
-            if current_name in names or len(set(tokens[2:])) != len(tokens[2:]):
-                fail('DuplicateCdlIdentity', 'duplicate top or ordered pin')
+                fail_at(first_line, first_raw, first_off, 'InvalidCdlStructure', 'nested or incomplete .SUBCKT')
+            current_name = tokens[1][0]
+            for tok, lno, rline, loff, col in tokens[1:]:
+                check_id(tok, lno, rline, loff, col)
+            pin_names = [t[0] for t in tokens[2:]]
+            if current_name in names or len(set(pin_names)) != len(pin_names):
+                fail_at(first_line, first_raw, first_off, 'DuplicateCdlIdentity', 'duplicate top or ordered pin')
             names.add(current_name)
-            current_pins = tuple(tokens[2:])
+            current_pins = tuple(pin_names)
             devices, device_names = [], set()
-            start_line = line_number
-            top_sources = {'name': location(tokens[1], matches[1].start() + 1),
-                           'pins': tuple(location(tokens[i], matches[i].start() + 1) for i in range(2, len(tokens)))}
-        elif first == '.ENDS':
-            if current_name is None or len(tokens) != 2 or tokens[1] != current_name:
-                fail('InvalidCdlStructure', '.ENDS must match open .SUBCKT')
-            tops.append({'name': current_name, 'pins': current_pins, 'globals': (),
-                         'devices': devices, 'start_line': start_line, 'end_line': line_number,
-                         'field_sources': top_sources})
+            start_line = first_line
+            top_sources = {
+                'name': loc_at(tokens[1][1], tokens[1][2], tokens[1][3], tokens[1][0], tokens[1][4]),
+                'pins': tuple(loc_at(t[1], t[2], t[3], t[0], t[4]) for t in tokens[2:]),
+            }
+        elif directive == '.ENDS':
+            if current_name is None:
+                fail_at(first_line, first_raw, first_off, 'InvalidCdlStructure', '.ENDS must match open .SUBCKT')
+            if dialect.ends_name_policy == 'exact_matching':
+                if len(tokens) != 2 or tokens[1][0] != current_name:
+                    fail_at(first_line, first_raw, first_off, 'InvalidCdlStructure', '.ENDS must match open .SUBCKT')
+            else:
+                if len(tokens) not in (1, 2) or (len(tokens) == 2 and tokens[1][0] != current_name):
+                    fail_at(first_line, first_raw, first_off, 'InvalidCdlStructure', '.ENDS must match open .SUBCKT')
+            cell_field_sources: dict[str, object] = dict(top_sources)
+            if global_names:
+                cell_field_sources['globals'] = tuple(global_sources)
+            tops.append({
+                'name': current_name, 'pins': current_pins, 'globals': tuple(global_names),
+                'devices': devices, 'start_line': start_line, 'end_line': rec_lines[-1],
+                'field_sources': cell_field_sources,
+            })
             current_name = None
-        elif first.startswith('.'):
-            code = 'UnsupportedDependencyDirective' if first in ('.INCLUDE', '.LIB') else 'UnsupportedCdlDirective'
-            fail(code, f'{first} is outside toy_literal_cdl/1', 'unsupported')
+        elif directive == '.GLOBAL' and '.GLOBAL' in dialect.optional_readonly_directives:
+            if current_name is not None or len(tokens) < 2:
+                fail_at(first_line, first_raw, first_off, 'InvalidCdlStructure', '.GLOBAL must appear at top level with net names')
+            for tok, lno, rline, loff, col in tokens[1:]:
+                check_id(tok, lno, rline, loff, col)
+                if tok in global_names:
+                    fail_at(lno, rline, loff, 'DuplicateCdlIdentity', f'duplicate global net {tok}', column=col)
+                global_names.append(tok)
+                global_sources.append(loc_at(lno, rline, loff, tok, col))
+        elif first_tok.startswith('.'):
+            upper = first_tok.upper() if dialect.directive_case == 'insensitive' else first_tok
+            code = 'UnsupportedDependencyDirective' if upper in ('.INCLUDE', '.LIB') else 'UnsupportedCdlDirective'
+            fail_at(first_line, first_raw, first_off, code, f'{first_tok} is outside {dialect.id}', 'unsupported')
         else:
-            if first.startswith('+'):
-                fail('UnsupportedCdlContinuation', 'continuation is outside selected dialect', 'unsupported')
-            if current_name is None or not first.startswith('M') or len(tokens) < 7:
-                fail('InvalidCdlStructure', 'expected full MOS record inside .SUBCKT')
-            for token in tokens[:6]:
-                identifier(token)
-            if first in device_names:
-                fail('DuplicateCdlIdentity', f'duplicate device {first}')
-            device_names.add(first)
-            model_token = tokens[5]
-            if model_token not in models:
-                fail('UnsupportedCdlModel', f'undeclared model {model_token}', 'unsupported', matches[5].start() + 1)
-            model = mapping(models[model_token])
+            if current_name is None or not any(first_tok.startswith(p) for p in dialect.device_prefixes) or len(tokens) < 6:
+                fail_at(first_line, first_raw, first_off, 'InvalidCdlStructure', 'expected full MOS record inside .SUBCKT')
+            for tok, lno, rline, loff, col in tokens[:6]:
+                check_id(tok, lno, rline, loff, col)
+            if first_tok in device_names:
+                fail_at(first_line, first_raw, first_off, 'DuplicateCdlIdentity', f'duplicate device {first_tok}')
+            device_names.add(first_tok)
+            model_tok, m_line, m_raw, m_off, m_col = tokens[5]
+            if model_tok not in models:
+                fail_at(m_line, m_raw, m_off, 'UnsupportedCdlModel', f'undeclared model {model_tok}', 'unsupported', m_col)
+            model = mapping(models[model_tok])
+            terminal_order = tuple(string(role) for role in sequence(model['terminal_order']))
+            if len(tokens) < 2 + len(terminal_order):
+                fail_at(first_line, first_raw, first_off, 'InvalidCdlStructure', 'incomplete device terminals/model')
             axes = mapping(model['parameter_axes'])
-            required = tuple(string(item) for item in sequence(model['required_parameters']))
+            required_keys = tuple(string(item) for item in sequence(model['required_parameters']))
+            optional_keys = tuple(string(item) for item in sequence(model.get('optional_parameters', ())))
+            allowed_keys = set(required_keys) | set(optional_keys)
+            key_lookup = {k.lower(): k for k in allowed_keys} if dialect.parameter_key_case == 'insensitive' else {k: k for k in allowed_keys}
+            allowed_tokens_map = mapping(model['allowed_tokens']) if 'allowed_tokens' in model else None
+            defaults = mapping(model['default_parameters'])
             parameters: dict[str, object] = {}
-            for match in matches[6:]:
-                token = match.group()
-                column = match.start() + 1
-                if token.count('=') != 1:
-                    fail('InvalidCdlParameter', 'parameter must be NAME=literal', column=column)
-                key, lexeme = token.split('=', 1)
-                if key not in required:
-                    fail('UnsupportedCdlParameter', f'unknown parameter {key}', 'unsupported', column)
-                if key in parameters:
-                    fail('DuplicateCdlParameter', f'duplicate parameter {key}', column=column)
-                value: Fraction | str
-                unit: str
-                if key in ('NFIN', 'NF', 'M'):
-                    if _POSITIVE.fullmatch(lexeme) is None:
-                        code = 'UnsupportedCdlExpression' if any(c in lexeme for c in '{}()+*/') else 'InvalidCdlValue'
-                        fail(code, f'{key} requires a positive integer literal', 'unsupported' if code.startswith('Unsupported') else 'parse', column)
-                    try:
-                        value, unit = Fraction(int(lexeme)), 'count'
-                    except ValueError as exc:
-                        raise InputError('parse', 'InvalidCdlValue', 'integer literal exceeds decoder capacity', source.ref(line=line_number, column=column)) from exc
-                elif key in ('L', 'W'):
-                    length = _LENGTH.fullmatch(lexeme)
-                    if length is None:
-                        code = 'UnsupportedCdlExpression' if any(c in lexeme for c in '{}()+*/') else 'InvalidCdlValue'
-                        fail(code, f'{key} requires a positive integer with n suffix', 'unsupported' if code.startswith('Unsupported') else 'parse', column)
-                    try:
-                        value, unit = int(length.group(1)) * suffix, 'metres'
-                    except ValueError as exc:
-                        raise InputError('parse', 'InvalidCdlValue', 'length literal exceeds decoder capacity', source.ref(line=line_number, column=column)) from exc
-                elif key == 'VT' and lexeme == 'toy':
-                    value, unit = lexeme, 'token'
-                else:
-                    fail('InvalidCdlValue', f'unsupported literal for {key}', column=column)
-                parameters[key] = {'lexeme': lexeme, 'exact': value, 'unit': unit,
-                                   'axis': axes[key], 'source': location(token, column)}
-            if set(parameters) != set(required):
-                fail('MissingCdlParameter', 'record must explicitly provide every model parameter')
-            devices.append({'name': first, 'model': model_token, 'terminals': tuple(tokens[1:5]),
-                            'terminal_order': model['terminal_order'], 'parameters': parameters,
-                            'line': line_number, 'source': location(raw_line, 1),
-                            'field_sources': {label: location(tokens[i], matches[i].start() + 1)
-                                              for i, label in enumerate(('name', 'D', 'G', 'S', 'B', 'model'))}})
-        offset += len(with_ending.encode('utf-8'))
+            for tok, lno, rline, loff, col in tokens[6:]:
+                if tok.count('=') != 1:
+                    fail_at(lno, rline, loff, 'InvalidCdlParameter', 'parameter must be NAME=literal', column=col)
+                raw_key, lexeme = tok.split('=', 1)
+                lookup_key = raw_key.lower() if dialect.parameter_key_case == 'insensitive' else raw_key
+                canon_key = key_lookup.get(lookup_key)
+                if canon_key is None:
+                    fail_at(lno, rline, loff, 'UnsupportedCdlParameter', f'unknown parameter {raw_key}', 'unsupported', col)
+                if canon_key in parameters:
+                    fail_at(lno, rline, loff, 'DuplicateCdlParameter', f'duplicate parameter {raw_key}', column=col)
+                axis = string(axes[canon_key])
+                allowed_toks: tuple[str, ...] | None = None
+                if allowed_tokens_map is not None and canon_key in allowed_tokens_map:
+                    allowed_toks = tuple(string(x) for x in sequence(allowed_tokens_map[canon_key]))
+                try:
+                    value, unit = parse_cdl_literal(axis, lexeme, dialect, allowed_toks)
+                except CdlLiteralError as exc:
+                    fail_at(lno, rline, loff, exc.code, str(exc), 'unsupported' if exc.unsupported else 'parse', col)
+                parameters[canon_key] = {
+                    'lexeme': lexeme, 'exact': value, 'unit': unit,
+                    'axis': axis, 'source': loc_at(lno, rline, loff, tok, col),
+                }
+            for def_key, def_lexeme_raw in defaults.items():
+                if def_key in parameters:
+                    continue
+                def_lexeme = string(def_lexeme_raw)
+                axis = string(axes[def_key])
+                allowed_toks = None
+                if allowed_tokens_map is not None and def_key in allowed_tokens_map:
+                    allowed_toks = tuple(string(x) for x in sequence(allowed_tokens_map[def_key]))
+                try:
+                    value, unit = parse_cdl_literal(axis, def_lexeme, dialect, allowed_toks)
+                except CdlLiteralError as exc:
+                    fail_at(first_line, first_raw, first_off, exc.code, str(exc), 'unsupported' if exc.unsupported else 'parse', first_col)
+                def_loc = loc_at(first_line, first_raw, first_off, f'{def_key}={def_lexeme}', first_col)
+                def_loc['origin'] = 'model_default'
+                parameters[def_key] = {
+                    'lexeme': def_lexeme, 'exact': value, 'unit': unit,
+                    'axis': axis, 'source': def_loc,
+                }
+            if not set(required_keys) <= set(parameters):
+                fail_at(first_line, first_raw, first_off, 'MissingCdlParameter', 'record must explicitly provide every model parameter')
+            field_labels = ('name', *terminal_order, 'model')
+            field_sources = {
+                label: loc_at(tokens[i][1], tokens[i][2], tokens[i][3], tokens[i][0], tokens[i][4])
+                for i, label in enumerate(field_labels)
+            }
+            dev_entry: dict[str, object] = {
+                'name': first_tok, 'model': model_tok,
+                'terminals': tuple(t[0] for t in tokens[1:1 + len(terminal_order)]),
+                'terminal_order': terminal_order, 'parameters': parameters,
+                'line': first_line, 'source': loc_at(first_line, start_raw, start_off, start_raw, 1),
+                'field_sources': field_sources,
+            }
+            if not dialect.is_legacy:
+                dev_entry['lines'] = rec_lines
+            devices.append(dev_entry)
     if current_name is not None:
-        fail('MissingCdlTerminator', 'open .SUBCKT missing .ENDS')
+        last_line, last_raw, last_off = phys_lines[-1]
+        fail_at(last_line, last_raw, last_off, 'MissingCdlTerminator', 'open .SUBCKT missing .ENDS')
     if not tops:
-        fail('MissingCdlTop', 'no .SUBCKT found')
-    return freeze_map({'schema_version': 'layauto-cdl-evidence/1', 'dialect': profile['id'],
-                       'tops': tops, 'globals': (), 'raw_document': source.data,
-                       'source': {'uri': source.uri, 'sha256': source.sha256},
-                       'dependency_closure': (), 'preprocess': 'none',
-                       'empty_closure_sha256': hashlib.sha256(b'[]').hexdigest(),
-                       'logical_record_count': record_count})
+        if phys_lines:
+            last_line, last_raw, last_off = phys_lines[-1]
+            fail_at(last_line, last_raw, last_off, 'MissingCdlTop', 'no .SUBCKT found')
+        raise InputError('parse', 'MissingCdlTop', 'no .SUBCKT found', source.ref(line=1, column=1, byte_offset=0))
+    final_globals = tuple(global_names)
+    final_global_sources = tuple(global_sources)
+    for top_entry in tops:
+        top_entry['globals'] = final_globals
+        if final_global_sources:
+            fs = top_entry['field_sources']
+            assert isinstance(fs, dict)
+            fs['globals'] = final_global_sources
+    return freeze_map({
+        'schema_version': 'layauto-cdl-evidence/1', 'dialect': dialect.id,
+        'tops': tops, 'globals': final_globals, 'raw_document': source.data,
+        'source': {'uri': source.uri, 'sha256': source.sha256},
+        'dependency_closure': (), 'preprocess': 'none',
+        'empty_closure_sha256': hashlib.sha256(b'[]').hexdigest(),
+        'logical_record_count': record_count,
+    })

@@ -16,6 +16,8 @@ from .evidence import EvidenceRecord, SourceRef
 VERSION = 'layauto-geometry/1'
 GEOMETRY_COMPARATOR = ('multiset(element,layer,datatype,exact_integer_bbox) and top identity; '
                        'source-record backlinks retained; no byte equality requirement')
+GENERIC_GEOMETRY_COMPARATOR = 'layauto_gds_flat_boundary/1'
+SUPPORTED_GEOMETRY_COMPARATORS = frozenset({GEOMETRY_COMPARATOR, GENERIC_GEOMETRY_COMPARATOR})
 RefKind = Literal['unit', 'layer_policy', 'layout', 'base_partition', 'base_occupancy']
 
 
@@ -184,8 +186,11 @@ class UnitBinding:
         return rational(self.contract['nominal_tick_m'])
 
     @property
-    def canonical_tick_nm(self) -> int:
-        return integer(self.contract['canonical_tick_nm'])
+    def canonical_tick_nm(self) -> int | Fraction:
+        raw = self.contract['canonical_tick_nm']
+        if type(raw) is int:
+            return raw
+        return rational(raw)
 
     @property
     def ref(self) -> GeometryRef:
@@ -210,7 +215,7 @@ class UnitBinding:
         return self.nm_to_canonical(self.source_to_nm(tick))
 
     def canonical_to_nm(self, tick: int) -> Fraction:
-        return Fraction(integer(tick) * self.canonical_tick_nm)
+        return Fraction(integer(tick)) * self.canonical_tick_nm
 
     def canonical_to_source(self, tick: int) -> int:
         value = self.canonical_to_nm(tick) / (self.nominal_tick_m * 1_000_000_000)

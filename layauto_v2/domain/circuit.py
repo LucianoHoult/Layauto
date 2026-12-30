@@ -88,15 +88,33 @@ class Parameter:
             _text(self.exact, 'parameter token value')
             if self.unit != 'token' or self.exact != self.lexeme:
                 raise ValueError('token parameter value/unit/lexeme disagree')
-        elif self.exact <= 0 or self.unit not in ('metres', 'count'):
-            raise ValueError('numeric parameter requires positive exact count or metres')
-        elif self.unit == 'count' and self.exact.denominator != 1:
-            raise ValueError('count parameter must be integral')
+        elif self.unit in ('metres', 'count'):
+            if self.axis in ('fins_per_finger', 'finger_count', 'multiplicity', 'channel_length', 'fin_width'):
+                if self.exact <= 0:
+                    raise ValueError('numeric parameter requires positive exact count or metres')
+            elif self.exact < 0:
+                raise ValueError('numeric parameter must be nonnegative')
+            if self.unit == 'count' and self.exact.denominator != 1:
+                raise ValueError('count parameter must be integral')
+        elif self.unit in ('square_metres', 'dimensionless'):
+            if self.exact < 0:
+                raise ValueError('numeric parameter must be nonnegative')
+        else:
+            raise ValueError('numeric parameter requires supported exact unit')
         _source(self.source)
         object.__setattr__(self, 'field_evidence', freeze_map(self.field_evidence))
         _location(self.field_evidence, self.source)
-        if self.field_evidence.get('lexeme') != self.token + '=' + self.lexeme:
-            raise ValueError('parameter evidence does not preserve its original token')
+        origin = self.field_evidence.get('origin')
+        if origin == 'model_default':
+            if self.field_evidence.get('lexeme') != self.token + '=' + self.lexeme:
+                raise ValueError('default parameter evidence does not preserve its canonical token')
+        else:
+            ev_lexeme = self.field_evidence.get('lexeme')
+            if type(ev_lexeme) is not str or '=' not in ev_lexeme:
+                raise ValueError('parameter evidence does not preserve its original token')
+            ev_key, ev_val = ev_lexeme.split('=', 1)
+            if ev_key.lower() != self.token.lower() or ev_val != self.lexeme:
+                raise ValueError('parameter evidence does not preserve its original token')
 
 
 @dataclass(frozen=True)
@@ -165,9 +183,25 @@ class Device:
                 or raw.get('field_sources') != self.field_sources):
             raise ValueError('device preservation disagrees with semantic fields')
         line = raw.get('line')
-        if type(line) is not int or _map(raw.get('source')).get('line') != line or any(_map(item).get('line') != line for item in self.field_sources.values()):
+        if type(line) is not int or _map(raw.get('source')).get('line') != line:
             raise ValueError('device field provenance belongs to another record')
-        if any(parameter.source.line != line for parameter in parameters):
+        raw_lines = raw.get('lines')
+        allowed_lines: tuple[int, ...]
+        if raw_lines is None:
+            allowed_lines = (line,)
+        else:
+            line_seq = _array(raw_lines)
+            parsed_lines: list[int] = []
+            for item in line_seq:
+                if type(item) is not int or item <= 0:
+                    raise ValueError('device continuation lines must be strictly increasing from device line')
+                parsed_lines.append(item)
+            if not parsed_lines or parsed_lines[0] != line or sorted(set(parsed_lines)) != parsed_lines:
+                raise ValueError('device continuation lines must be strictly increasing from device line')
+            allowed_lines = tuple(parsed_lines)
+        if any(_map(item).get('line') not in allowed_lines for item in self.field_sources.values()):
+            raise ValueError('device field provenance belongs to another record')
+        if any(parameter.source.line not in allowed_lines for parameter in parameters):
             raise ValueError('parameter provenance belongs to another device record')
         raw_parameters = _map(raw.get('parameters'))
         if set(raw_parameters) != {p.token for p in parameters}:
@@ -245,17 +279,25 @@ class Cell:
         object.__setattr__(self, 'devices', tuple(sorted(devices, key=lambda d: d.id.name)))
         object.__setattr__(self, 'nets', tuple(sorted(nets, key=lambda n: n.id.name)))
         object.__setattr__(self, 'field_sources', freeze_map(self.field_sources))
-        if set(self.field_sources) != {'name', 'pins'}:
+        if set(self.field_sources) not in ({'name', 'pins'}, {'name', 'pins', 'globals'}):
             raise ValueError('cell fields require name and ordered pin provenance')
         if _map(self.field_sources['name']).get('lexeme') != self.id.name:
             raise ValueError('cell identity differs from field evidence')
         raw_pins = _array(self.field_sources['pins'])
         if tuple(_map(p).get('lexeme') for p in raw_pins) != tuple(p.name for p in ports):
             raise ValueError('ordered ports differ from field evidence')
+        raw_globals = _array(self.field_sources['globals']) if 'globals' in self.field_sources else ()
+        if 'globals' in self.field_sources:
+            glob_lexemes = [_map(g).get('lexeme') for g in raw_globals]
+            if any(type(x) is not str for x in glob_lexemes) or sorted(str(x) for x in glob_lexemes) != [g.name for g in self.globals]:
+                raise ValueError('global nets differ from field evidence')
+        elif self.globals:
+            raise ValueError('global nets require field provenance')
         from .source_location import ref_from_location
         for net in nets:
             expected_sources = {terminal.source for _, terminal in terminals if terminal.net_id == net.id}
             expected_sources.update(ref_from_location(_map(raw_pins[index])) for index, port in enumerate(ports) if port == net.id)
+            expected_sources.update(ref_from_location(_map(item)) for item in raw_globals if _map(item).get('lexeme') == net.id.name)
             if set(net.sources) != expected_sources:
                 raise ValueError('net provenance must exactly cover its ports and terminal members')
 

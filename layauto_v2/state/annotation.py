@@ -172,16 +172,16 @@ def _validate_inputs(self: AnnotationDraft | AnalysisAnnotationDraft) -> None:
         contributors = target.node.region.contributors
         if not set(contributors) <= set(drawn):
             raise ValueError('annotation region has a dangling drawn contributor')
-        # W009's existing finite operators consume CUT for LI and POLY for
-        # OD terminal splitting. W010's other local nodes have no inputs
-        # in this contributor field; do not invent or rebuild their edges.
-        expected_contributor = {'LI': ('CUT', 'cut'), 'OD': ('POLY', 'gate')}.get(target.node.layer)
+        target_role = str(registry[target.node.layer]['role'])
         for identity in contributors:
             contributor = drawn[identity]
-            if expected_contributor is None or (contributor.layer, contributor.role) != expected_contributor:
+            is_cut_for_target = (
+                contributor.role == 'cut'
+                and registry[contributor.layer].get('cut_target') == target.node.layer
+            )
+            is_gate_for_diffusion = target_role == 'diffusion' and contributor.role == 'gate'
+            if not (is_cut_for_target or is_gate_for_diffusion):
                 raise ValueError('annotation region contributor has an incompatible source role')
-            if target.node.layer == 'LI' and registry[contributor.layer].get('cut_target') != 'LI':
-                raise ValueError('annotation LI contributor does not declare the LI cut target')
 
 def _validate_matches(self: AnnotationDraft | AnalysisAnnotationDraft) -> None:
     if tuple(match.evidence_ref for match in self.matches) != self.binding.evidence_refs:

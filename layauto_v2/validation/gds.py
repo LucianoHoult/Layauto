@@ -43,6 +43,7 @@ class _Observed:
     top: str
     records: dict[_Boundary, list[str]]
     facts: dict[str, object]
+    passthrough_raw: tuple[bytes, ...] = ()
 
 
 def _source_contract(ctx: ValidationInputs) -> FrozenMap:
@@ -51,11 +52,13 @@ def _source_contract(ctx: ValidationInputs) -> FrozenMap:
 
 
 def _output_tick_nm(ctx: ValidationInputs) -> Fraction:
+    from layauto_v2.domain.tech_roles import exact_nm
     policy = mapping(mapping(ctx.inputs['policies'])['export_policy'])
-    return rational(policy['gds_tick_nm'])
+    return Fraction(exact_nm(policy['gds_tick_nm']))
 
 
 def _read(ctx: ValidationInputs, source: SourceFile, tick_nm: Fraction, keep_xy: bool) -> _Observed:
+    from collections import Counter
     tech = mapping(ctx.inputs['tech'])
     formats = mapping(tech['formats'])
     contract = _source_contract(ctx)
@@ -89,6 +92,7 @@ def _read(ctx: ValidationInputs, source: SourceFile, tick_nm: Fraction, keep_xy:
                         'byte_offset': unit['byte_offset']}
     records: dict[_Boundary, list[str]] = defaultdict(list)
     m1: list[dict[str, object]] = []
+    by_layer: Counter[str] = Counter()
     elements = sequence(parsed['elements'])
     for element in elements:
         row = mapping(element)
@@ -96,13 +100,25 @@ def _read(ctx: ValidationInputs, source: SourceFile, tick_nm: Fraction, keep_xy:
                           _points(row['xy'], tick_nm) if keep_xy else ())
         location = f"{source.uri}#byte={integer(row['xy_byte_offset'])}"
         records[shape].append(location)
-        if row['canonical_layer'] == 'M1':
+        layer_name = text(row['canonical_layer'])
+        by_layer[layer_name] += 1
+        if layer_name == 'M1':
             m1.append(dict(shape.describe(), location=location))
+    passthrough_raw: list[bytes] = []
+    if 'passthrough_records' in parsed:
+        for item in sequence(parsed['passthrough_records']):
+            raw_b = mapping(item)['raw_bytes']
+            assert isinstance(raw_b, bytes)
+            passthrough_raw.append(raw_b)
     top = text(parsed['top'])
-    return _Observed(top, records, {
+    facts: dict[str, object] = {
         'top': top, 'units': scales, 'tick_nm': str(tick_nm),
-        'boundary_count': len(elements), 'm1': m1, 'source_uri': source.uri, 'source_sha256': source.sha256,
-    })
+        'boundary_count': len(elements), 'm1': m1, 'by_layer_counts': dict(sorted(by_layer.items())),
+        'source_uri': source.uri, 'source_sha256': source.sha256,
+    }
+    if 'passthrough_records' in parsed:
+        facts['passthrough_count'] = len(passthrough_raw)
+    return _Observed(top, records, facts, tuple(sorted(passthrough_raw)))
 
 
 def _compare(actual: _Observed, expected_top: str, expected: dict[_Boundary, list[str]],
@@ -127,11 +143,14 @@ def _compare(actual: _Observed, expected_top: str, expected: dict[_Boundary, lis
 
 
 def geometry_readback(ctx: ValidationInputs, source: SourceFile) -> dict[str, object]:
-    actual = _read(ctx, source, _output_tick_nm(ctx), keep_xy=True)
+    from collections import Counter
+    from layauto_v2.domain.tech_roles import exact_nm
+    output_tick = _output_tick_nm(ctx)
+    actual = _read(ctx, source, output_tick, keep_xy=True)
     geometry = mapping(ctx.snapshot.state['geometry'])
     contract = _source_contract(ctx)
     source_tick = rational(contract['nominal_tick_m']) * 1_000_000_000
-    canonical_tick = Fraction(integer(contract['canonical_tick_nm']))
+    canonical_tick = Fraction(exact_nm(contract['canonical_tick_nm']))
     expected: dict[_Boundary, list[str]] = defaultdict(list)
     reference = ctx.record.final_snapshot_ref.id + '#/state/geometry'
     for record_id, value in mapping(geometry['records']).items():
@@ -141,6 +160,23 @@ def geometry_readback(ctx: ValidationInputs, source: SourceFile) -> dict[str, ob
                           _scaled(row['rect'], canonical_tick), _points(row['raw_xy'], source_tick))
         expected[shape].append(f'{reference}/records/{record_id}')
     _compare(actual, text(geometry['top']), expected, reference, source.uri)
+    if 'passthrough_records' in geometry:
+        expected_pt: list[bytes] = []
+        for item in sequence(geometry['passthrough_records']):
+            raw_b = mapping(item)['raw_bytes']
+            assert isinstance(raw_b, bytes)
+            expected_pt.append(raw_b)
+        if expected_pt and output_tick != source_tick:
+            raise CheckProblem('fail', source.uri, 'passthrough records cannot be rescaled across differing export GDS tick', details={
+                'expected_source': reference + '/passthrough_records',
+                'source_tick_nm': str(source_tick), 'output_tick_nm': str(output_tick),
+                'passthrough_count': len(expected_pt),
+            }, coverage='complete')
+        if Counter(actual.passthrough_raw) != Counter(expected_pt):
+            raise CheckProblem('fail', source.uri, 'GDS passthrough records multiset differs', details={
+                'expected_source': reference + '/passthrough_records',
+                'expected_count': len(expected_pt), 'actual_count': len(actual.passthrough_raw),
+            }, coverage='complete')
     return dict(actual.facts, expected_source=reference)
 
 

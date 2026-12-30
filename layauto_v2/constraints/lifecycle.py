@@ -81,13 +81,40 @@ def _drawn(context: ConstraintContext) -> tuple[Observation, ...]:
         rows.append(Observation('unexpected_drawn_signature', (unexpected,), 'violation',
                                 facts,
                                 (source, _location(snapshot, '/geometry/records/' + unexpected))))
+    if 'passthrough_records' in gds:
+        from collections import Counter
+        expected_pt = Counter(
+            (text(mapping(p)['kind']), mapping(p)['raw_bytes'])
+            for p in sequence(gds['passthrough_records'])
+        )
+        actual_pt = Counter(
+            (text(mapping(p)['kind']), mapping(p)['raw_bytes'])
+            for p in sequence(geometry.get('passthrough_records', ()))
+        )
+        rows.append(Observation(
+            'passthrough_signature', (text(gds['top']),),
+            'pass' if expected_pt == actual_pt else 'violation',
+            FrozenMap({'input_count': sum(expected_pt.values()), 'snapshot_count': sum(actual_pt.values())}),
+            (source, _location(snapshot, '/geometry/passthrough_records')),
+        ))
     return tuple(rows)
 
 
 def evaluate_lifecycle(context: ConstraintContext, rule: RuleRecord) -> RuleCheck:
     operator = replace(context.physical.sources[0], field='/operators/lifecycle~11')
     operators = context.physical.payload.get('operators')
-    if not isinstance(operators, FrozenMap) or operators.get('lifecycle/1') != LIFECYCLE_OPERATOR:
+    is_legacy = context.physical.payload.get('schema_version') == 'w004-tech-owner/2'
+    lifecycle_op = operators.get('lifecycle/1') if isinstance(operators, FrozenMap) else None
+    lifecycle_ok = (
+        lifecycle_op == LIFECYCLE_OPERATOR
+        if is_legacy
+        else (isinstance(lifecycle_op, str) and bool(lifecycle_op.strip())) or (
+            isinstance(lifecycle_op, FrozenMap)
+            and lifecycle_op.get('preserve_drawn_signatures') is True
+            and lifecycle_op.get('frame_static_binds_frame') is True
+        )
+    )
+    if not lifecycle_ok:
         raise RuleGap('UnsupportedOperator', 'unsupported lifecycle/1 semantics', operator)
     version = context.version
     original = context.source_circuit

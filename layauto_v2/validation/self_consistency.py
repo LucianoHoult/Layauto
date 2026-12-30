@@ -100,13 +100,15 @@ def validate_core_artifacts(repository: PublicationRepository, run_id: str, mani
         checks[check_id] = _run(check_id, evidence, details,
                                 lambda: _artifact(ctx, obj, details, sources, repository))
 
-    checks['fixture_oracle'] = _run('fixture_oracle', base + tuple(s.uri for s in sources.values()), {},
-                                    lambda: fixture_oracle(ctx, sources))
+    if profile.fixture_oracle_required:
+        checks['fixture_oracle'] = _run('fixture_oracle', base + tuple(s.uri for s in sources.values()), {},
+                                        lambda: fixture_oracle(ctx, sources))
     checks['audit_readiness'] = _run('audit_readiness', base + (ctx.closure_ref.id,), {},
                                      lambda: audit_readiness(ctx, repository))
     rule_refs = (ctx.record.rule_ref.id,) if ctx.record.rule_ref else ()
-    checks['all_mandatory_toy_rules'] = _run('all_mandatory_toy_rules', base + rule_refs, {},
-                                             lambda: all_mandatory_toy_rules(ctx, repository))
+    rules_check_id = profile.mandatory_rules_check_id
+    checks[rules_check_id] = _run(rules_check_id, base + rule_refs, {},
+                                  lambda: all_mandatory_toy_rules(ctx, repository))
     ordered = [checks[name] for name in profile.required]
     for index, name in enumerate(profile.deferred):
         obligation = profile.obligations[name]

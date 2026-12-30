@@ -36,12 +36,17 @@ def target_values(candidate: ProposedInitialState) -> tuple[FrozenMap, tuple[Fro
     return _fields(target.target), tuple(_fields(d) for d in target.differences)
 
 
+import hashlib
+from layauto_v2.domain.evidence import SourceRef
+from layauto_v2.domain.geometry import integer, mapping, source_value
+
+
 def _geometry(candidate: ProposedInitialState) -> FrozenMap:
     layout = candidate.layout
     effective = candidate.connectivity.effective
     regions = {region.ref.sha256: region for row in effective.records for region in row.regions}
     regions.update((n.region.ref.sha256, n.region) for n in candidate.connectivity.nodes)
-    return FrozenMap({
+    data: dict[str, object] = {
         'top': layout.top, 'units': layout.units.to_value(),
         'records': {r.id.sha256: r.to_value() for r in layout.records},
         'effective_by_record': {r.record_id.sha256: {
@@ -49,7 +54,26 @@ def _geometry(candidate: ProposedInitialState) -> FrozenMap:
             'region_ids': tuple(region.ref.sha256 for region in r.regions)} for r in effective.records},
         'regions': {key: region.to_value() for key, region in regions.items()},
         'pieces': {p.ref.sha256: p.to_value() for region in regions.values() for p in region.pieces},
-    })
+    }
+    cap_id = mapping(layout.formats.payload['geometry_capability'])['id']
+    if cap_id == 'layauto_gds_flat_boundary/1':
+        gds_source = layout.gds.sources[0]
+        data['stream_version'] = layout.stream_version
+        data['passthrough_records'] = tuple({
+            'kind': p['kind'],
+            'element': p['element'],
+            'layer': p['layer'],
+            'subtype': p['subtype'],
+            'raw_bytes': p['raw_bytes'],
+            'raw_bytes_sha256': hashlib.sha256(p['raw_bytes']).hexdigest() if isinstance(p['raw_bytes'], bytes) else '',
+            'text_string': p['text_string'],
+            'source': source_value(SourceRef(
+                gds_source.uri, gds_source.sha256,
+                byte_offset=integer(p['byte_offset']),
+                record_index=integer(p['record_index']),
+            )),
+        } for p in layout.passthrough_records)
+    return FrozenMap(data)
 
 
 def _annotation(candidate: ProposedInitialState) -> FrozenMap:

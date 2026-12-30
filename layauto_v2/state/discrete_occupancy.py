@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Literal, TypeVar
 
@@ -146,7 +147,7 @@ def _sources(layout: LayoutDraft, effective: EffectiveDraft | None) -> Iterator[
 
 
 def _hit(source: ProjectionSource, model: ProjectionModel,
-         scale: int) -> _GridHit | _TrackHit | ProjectionDiagnostic:
+         scale: int | Fraction) -> _GridHit | _TrackHit | ProjectionDiagnostic:
     if source.layer not in model.layers:
         return ProjectionDiagnostic('missing_declaration', source)
     axes = model.layers[source.layer]

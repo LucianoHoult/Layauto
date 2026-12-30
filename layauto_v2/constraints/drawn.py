@@ -30,13 +30,14 @@ def _unique_layer(context: ConstraintContext, roles: dict[str, str], role: str) 
 
 
 def evaluate_frame(context: ConstraintContext, rule: RuleRecord) -> RuleCheck:
+    from layauto_v2.domain.tech_roles import exact_nm
     geometry, scale = _geometry(context)
     roles = _roles(context)
     layer = _unique_layer(context, roles, 'boundary')
     frames = _drawn_layer(context, geometry, layer, 'boundary')
     with _at(context, '/geometry/records'):
         frame, = frames.values()
-    margin = integer(mapping(rule.declaration['parameters'])['margin_nm'])
+    margin = exact_nm(mapping(rule.declaration['parameters'])['margin_nm'])
     rows: list[Observation] = []
     for name, role in roles.items():
         if name == layer:
@@ -53,6 +54,7 @@ def evaluate_frame(context: ConstraintContext, rule: RuleRecord) -> RuleCheck:
 
 
 def evaluate_fin(context: ConstraintContext, rule: RuleRecord) -> RuleCheck:
+    from layauto_v2.domain.tech_roles import exact_nm
     geometry, scale = _geometry(context)
     layer = _unique_layer(context, _roles(context), 'fin')
     with _at(context, '/layers/' + layer + '/projection/declaration'):
@@ -61,9 +63,9 @@ def evaluate_fin(context: ConstraintContext, rule: RuleRecord) -> RuleCheck:
     profile_source = replace(context.physical.sources[0], field='/fin_count_profile')
     try:
         profile = mapping(context.physical.payload['fin_count_profile'])
-        width = integer(profile['fin_width_nm'])
-        pitch = integer(profile['fin_pitch_nm'])
-        phase = integer(profile['fin_lower_edge_offset_nm'])
+        width = exact_nm(profile['fin_width_nm'])
+        pitch = exact_nm(profile['fin_pitch_nm'])
+        phase = exact_nm(profile['fin_lower_edge_offset_nm'])
     except (KeyError, ValueError) as exc:
         raise RuleGap('InvalidFinProfile', str(exc), profile_source) from exc
     with _at(context, '/coordinates'):
@@ -84,7 +86,7 @@ def evaluate_fin(context: ConstraintContext, rule: RuleRecord) -> RuleCheck:
     rows = []
     shapes = _drawn_layer(context, geometry, layer, 'fin').values()
     ordered = sorted(shapes, key=lambda s: (s.rect.y0 if direction == 'y' else s.rect.x0, s.record_id))
-    previous_lower_nm: int | None = None
+    previous_lower_nm: int | Fraction | None = None
     for shape in ordered:
         rect = shape.rect
         bottom, top = (rect.y0, rect.y1) if direction == 'y' else (rect.x0, rect.x1)

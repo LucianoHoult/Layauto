@@ -252,17 +252,27 @@ def _seed_operands(row: FrozenMap, identity: FrozenMap) -> None:
     if registry.get('id') != row['derived_layer'] or registry.get('quality') != row['quality']:
         raise ValueError('seed derived declaration differs from registry operand')
     actual_vertices = sequence(row['vertices_nm'])
+    geom_meta = mapping(geometry['lexeme']) if isinstance(geometry.get('lexeme'), FrozenMap) else FrozenMap({})
+    axis_order = tuple(str(a) for a in sequence(geom_meta.get('raw_axis_order', ('y', 'x'))))
+    if set(axis_order) != {'x', 'y'} or len(axis_order) != 2:
+        raise ValueError('unsupported raw_axis_order in seed geometry operand')
+    scale_nm_per_unit = (rational(geom_meta['metres_per_unit']) * 1_000_000_000
+                         if 'metres_per_unit' in geom_meta else Fraction(1000))
     for index in range(4):
-        y, x = coords[index * 2:index * 2 + 2]
+        first_tok, second_tok = coords[index * 2:index * 2 + 2]
+        if axis_order == ('x', 'y'):
+            x, y, x_idx, y_idx = first_tok, second_tok, 0, 1
+        else:
+            y, x, x_idx, y_idx = first_tok, second_tok, 1, 0
         xy: list[Fraction] = []
-        for coordinate, token in ((x, 1), (y, 0)):
+        for coordinate, token in ((x, x_idx), (y, y_idx)):
             lexeme = coordinate['lexeme']
             if (type(lexeme) is not str or re.fullmatch(r'(?:0|-?[1-9][0-9]*)', lexeme) is None
                     or coordinate.get('token_0based') != token
                     or tuple(coordinate.get(key) for key in ('path', 'sha256'))
                     != tuple(layers[0].get(key) for key in ('path', 'sha256'))):
                 raise ValueError('seed coordinate source is not an exact raw coordinate operand')
-            xy.append(Fraction(lexeme) * 1000 / cast(int, row['precision']))
+            xy.append(Fraction(lexeme) * scale_nm_per_unit / cast(int, row['precision']))
         if (x.get('line_1based') != y.get('line_1based')
                 or tuple(xy) != tuple(rational(mapping(actual_vertices[index])[axis]) for axis in ('x', 'y'))):
             raise ValueError('seed exact vertices disagree with coordinate source lexemes')

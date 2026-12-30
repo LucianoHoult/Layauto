@@ -30,6 +30,9 @@ def _cells(evidence: EvidenceRecord, tech: FrozenMap) -> tuple[Cell, ...]:
         top_fields = mapping(top['field_sources'])
         for net, pin_source in zip(ports, sequence(top_fields['pins'])):
             sources[net].append(ref_from_location(mapping(pin_source)))
+        if globals_ and 'globals' in top_fields:
+            for net, glob_source in zip(globals_, sequence(top_fields['globals'])):
+                sources[net].append(ref_from_location(mapping(glob_source)))
         for device_value in sequence(top['devices']):
             record = mapping(device_value)
             device_id = DeviceId(cell_id, string(record['name']))
@@ -51,8 +54,10 @@ def _cells(evidence: EvidenceRecord, tech: FrozenMap) -> tuple[Cell, ...]:
                 sources.setdefault(net, []).append(ref)
             parameters: list[Parameter] = []
             axes = mapping(model['parameter_axes'])
+            required_keys = {string(item) for item in sequence(model['required_parameters'])}
+            default_keys = set(mapping(model['default_parameters']))
             captured = mapping(record['parameters'])
-            if set(captured) != set(axes) or set(captured) != set(sequence(model['required_parameters'])):
+            if not (required_keys | default_keys <= set(captured) <= set(axes)):
                 raise ValueError('captured parameter axes differ from selected model')
             for token, parameter_value in captured.items():
                 parameter = mapping(parameter_value)

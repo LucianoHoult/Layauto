@@ -101,9 +101,17 @@ def json_components(ctx: ValidationInputs, source: SourceFile, audit: RuleAudit)
     rule_ref = record.rule_ref
     if rule_ref is None or audit.binding != record.binding:
         raise CheckProblem('error', ctx.record_ref.id + '#/rule_ref', 'missing bound lifecycle audit')
-    rules = [(i, row) for i, row in enumerate(audit.checks) if row['id'] == LIFECYCLE]
+    from layauto_v2.domain.codec import FrozenMap
+    from layauto_v2.domain.tech_roles import rule_evaluator_family
+    rules = [
+        (i, row) for i, row in enumerate(audit.checks)
+        if row['id'] == LIFECYCLE or (
+            isinstance((decl := row.get('declaration')), FrozenMap)
+            and rule_evaluator_family(str(decl.get('exact_evaluator_ref', ''))) == 'no_change_lifecycle'
+        )
+    ]
     if len(rules) != 1:
-        raise CheckProblem('error', rule_ref.id + '#/checks', 'expected one frozen T09 lifecycle row')
+        raise CheckProblem('error', rule_ref.id + '#/checks', 'expected one frozen lifecycle row')
     index, lifecycle = rules[0]
     record_id, snapshot_id = ctx.record_ref.id, record.final_snapshot_ref.id
     # Each value carries its real owner. The snapshot creator and the checking

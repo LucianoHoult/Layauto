@@ -57,6 +57,20 @@ def _drawn_inventory(context: ConstraintContext, geometry: FrozenMap, annotation
                                  rule.location('parameters/unknown_nonconductor_policy'))))
     if captured != set(records) or captured != set(classifications):
         raise ValueError('drawn and classification inventories differ from captured GDS records')
+    for prow_val in sequence(geometry.get('passthrough_records', ())):
+        prow = mapping(prow_val)
+        p_src = ref_from_location(mapping(prow['source']))
+        p_sha = text(prow['raw_bytes_sha256'])
+        rows.append(Observation(
+            'passthrough_disclosed', (p_sha,), 'disclosed',
+            FrozenMap({
+                'kind': prow['kind'], 'element': prow['element'],
+                'layer': prow['layer'], 'subtype': prow['subtype'],
+                'text_string': prow['text_string'],
+                'raw_bytes_sha256': p_sha,
+            }),
+            (p_src, rule.location('parameters/unknown_nonconductor_policy')),
+        ))
     return rows
 
 

@@ -11,6 +11,9 @@ from fractions import Fraction
 
 from layauto_v2.domain.codec import FrozenMap, freeze_map
 from layauto_v2.domain.evidence import SourceFile
+from layauto_v2.domain.profile_dialects import (
+    GdsCapabilitySpec, SUPPORTED_UNIT_CONTRACTS, resolve_gds_capability,
+)
 from layauto_v2.domain.results import Category, InputError
 from ._access import exact, integer, mapping, sequence, string
 
@@ -27,9 +30,11 @@ class _Record:
 _NAMES = {0: 'HEADER', 1: 'BGNLIB', 2: 'LIBNAME', 3: 'UNITS', 4: 'ENDLIB',
           5: 'BGNSTR', 6: 'STRNAME', 7: 'ENDSTR', 8: 'BOUNDARY', 9: 'PATH',
           10: 'SREF', 11: 'AREF', 12: 'TEXT', 13: 'LAYER', 14: 'DATATYPE',
-          16: 'XY', 17: 'ENDEL', 21: 'NODE', 26: 'STRANS', 27: 'MAG',
-          28: 'ANGLE', 43: 'PROPATTR', 44: 'PROPVALUE', 45: 'BOX'}
-_SUPPORTED = {0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 16, 17}
+          15: 'WIDTH', 16: 'XY', 17: 'ENDEL', 21: 'NODE', 22: 'TEXTTYPE',
+          23: 'PRESENTATION', 25: 'STRING', 26: 'STRANS', 27: 'MAG',
+          28: 'ANGLE', 33: 'PATHTYPE', 43: 'PROPATTR', 44: 'PROPVALUE', 45: 'BOX'}
+_LEGACY_SUPPORTED = {0, 1, 2, 3, 4, 5, 6, 7, 8, 13, 14, 16, 17}
+_TEXT_SUBRECORDS = {12, 15, 22, 23, 25, 26, 27, 28, 33, 43, 44}
 
 
 def _error(source: SourceFile, record: _Record, code: str, message: str,
@@ -38,7 +43,10 @@ def _error(source: SourceFile, record: _Record, code: str, message: str,
                                                         record_index=record.index))
 
 
-def _records(source: SourceFile, limit: int) -> tuple[_Record, ...]:
+def _records(source: SourceFile, limit: int, spec: GdsCapabilitySpec) -> tuple[_Record, ...]:
+    supported = set(_LEGACY_SUPPORTED)
+    if spec.text_policy == 'passthrough_readonly':
+        supported |= _TEXT_SUBRECORDS
     records: list[_Record] = []
     offset = 0
     while offset < len(source.data):
@@ -53,10 +61,10 @@ def _records(source: SourceFile, limit: int) -> tuple[_Record, ...]:
         if offset + size > len(source.data):
             raise InputError('parse', 'TruncatedGdsRecord', 'record payload exceeds source bytes', ref)
         record = _Record(kind, dtype, source.data[offset + 4:offset + size], offset, len(records))
-        if kind not in _SUPPORTED:
+        if kind not in supported:
             name = _NAMES.get(kind, f'0x{kind:02x}')
             raise _error(source, record, f'UnsupportedGdsElement:{name}',
-                         f'{name} is outside flat_boundary_rectangles/1', 'unsupported')
+                         f'{name} is outside {spec.id}', 'unsupported')
         records.append(record)
         offset += size
     return tuple(records)
@@ -112,9 +120,9 @@ def _ascii_name(source: SourceFile, record: _Record) -> str:
     return raw.decode('ascii')
 
 
-def _rectangle(source: SourceFile, record: _Record) -> tuple[tuple[tuple[int, int], ...], tuple[int, int, int, int]]:
+def _try_rectangle(record: _Record) -> tuple[tuple[tuple[int, int], ...], tuple[int, int, int, int]] | None:
     if len(record.payload) != 40:
-        raise _error(source, record, 'UnsupportedNonrectangle', 'BOUNDARY requires five XY pairs including closure', 'unsupported')
+        return None
     coords = struct.unpack('>10i', record.payload)
     xy = tuple((coords[i], coords[i + 1]) for i in range(0, 10, 2))
     corners = xy[:-1]
@@ -123,19 +131,33 @@ def _rectangle(source: SourceFile, record: _Record) -> tuple[tuple[tuple[int, in
     if (xy[0] != xy[-1] or len(set(corners)) != 4 or len(xs) != 2 or len(ys) != 2
             or any((dx == 0) == (dy == 0) for dx, dy in edges)
             or any((edges[i][0] == 0) == (edges[(i + 1) % 4][0] == 0) for i in range(4))):
-        raise _error(source, record, 'UnsupportedNonrectangle', 'polygon is not a closed axis-aligned rectangle', 'unsupported')
+        return None
     return xy, (min(xs), min(ys), max(xs), max(ys))
+
+
+def _rectangle(source: SourceFile, record: _Record) -> tuple[tuple[tuple[int, int], ...], tuple[int, int, int, int]]:
+    if len(record.payload) != 40:
+        raise _error(source, record, 'UnsupportedNonrectangle', 'BOUNDARY requires five XY pairs including closure', 'unsupported')
+    result = _try_rectangle(record)
+    if result is None:
+        raise _error(source, record, 'UnsupportedNonrectangle', 'polygon is not a closed axis-aligned rectangle', 'unsupported')
+    return result
 
 
 def parse_gds(source: SourceFile, tech: FrozenMap) -> FrozenMap:
     """Parse every record, retaining original ticks and exact unit binding."""
     formats = mapping(tech['formats'])
-    capability = mapping(formats['geometry_capability'])
     unit_contract = mapping(formats['unit_scale_contract'])
-    if capability['id'] != 'flat_boundary_rectangles/1' or unit_contract['id'] != 'toy_gds_real8_nm/1':
+    try:
+        spec = resolve_gds_capability(formats)
+    except ValueError as exc:
+        raise InputError('unsupported', 'UnsupportedGdsProfile', 'unimplemented GDS/unit profile', source.ref()) from exc
+    if unit_contract['id'] not in SUPPORTED_UNIT_CONTRACTS:
         raise InputError('unsupported', 'UnsupportedGdsProfile', 'unimplemented GDS/unit profile', source.ref())
-    records = _records(source, integer(mapping(formats['limits'])['max_records']))
-    layer_map: dict[tuple[int, int], str] = {}
+    if spec.is_legacy and unit_contract['id'] != 'toy_gds_real8_nm/1':
+        raise InputError('unsupported', 'UnsupportedGdsProfile', 'unimplemented GDS/unit profile', source.ref())
+    records = _records(source, integer(mapping(formats['limits'])['max_records']), spec)
+    layer_map: dict[tuple[int, int], tuple[str, str]] = {}
     for item in sequence(mapping(tech['drawn'])['layers']):
         layer = mapping(item)
         declared_key = mapping(layer['stream_key'])
@@ -143,7 +165,7 @@ def parse_gds(source: SourceFile, tech: FrozenMap) -> FrozenMap:
             stream_key = (integer(declared_key['layer']), integer(declared_key['datatype']))
             if stream_key in layer_map:
                 raise InputError('config', 'DuplicateStreamKey', 'duplicate BOUNDARY stream key', source.ref())
-            layer_map[stream_key] = string(layer['name'])
+            layer_map[stream_key] = (string(layer['name']), string(layer['role']))
     cursor = 0
 
     def take(kind: int, dtype: int, size: int | None = None) -> _Record:
@@ -160,7 +182,8 @@ def parse_gds(source: SourceFile, tech: FrozenMap) -> FrozenMap:
         return rec
 
     version = take(0, 2, 2)
-    if struct.unpack('>h', version.payload)[0] != integer(capability['version']):
+    stream_version = struct.unpack('>h', version.payload)[0]
+    if stream_version not in spec.allowed_versions:
         raise _error(source, version, 'UnsupportedGdsVersion', 'stream version differs from profile', 'unsupported')
     lib_dates = take(1, 2, 24)
     library = _ascii_name(source, take(2, 6))
@@ -175,30 +198,94 @@ def parse_gds(source: SourceFile, tech: FrozenMap) -> FrozenMap:
     cell_dates = take(5, 2, 24)
     top = _ascii_name(source, take(6, 6))
     elements: list[dict[str, object]] = []
-    while cursor < len(records) and records[cursor].kind == 8:
-        boundary = take(8, 0, 0)
-        layer_rec, datatype_rec = take(13, 2, 2), take(14, 2, 2)
-        layer_num, datatype = struct.unpack('>h', layer_rec.payload)[0], struct.unpack('>h', datatype_rec.payload)[0]
-        key = (layer_num, datatype)
-        if key not in layer_map:
-            raise _error(source, layer_rec, 'UnknownStreamKey', f'undeclared BOUNDARY layer/datatype {key}', 'unsupported')
-        xy_rec = take(16, 3)
-        xy, bbox = _rectangle(source, xy_rec)
-        end = take(17, 0, 0)
-        elements.append({'element': 'BOUNDARY', 'layer': layer_num, 'datatype': datatype,
-                         'canonical_layer': layer_map[key], 'xy': xy, 'bbox': bbox,
-                         'byte_offset': boundary.offset, 'record_index': boundary.index,
-                         'xy_byte_offset': xy_rec.offset + 4, 'xy_record_index': xy_rec.index,
-                         'byte_length': end.offset + 4 - boundary.offset})
+    passthrough_records: list[dict[str, object]] = []
+    while cursor < len(records) and records[cursor].kind in (8, 12):
+        if records[cursor].kind == 8:
+            boundary = take(8, 0, 0)
+            layer_rec, datatype_rec = take(13, 2, 2), take(14, 2, 2)
+            layer_num, datatype = struct.unpack('>h', layer_rec.payload)[0], struct.unpack('>h', datatype_rec.payload)[0]
+            key = (layer_num, datatype)
+            xy_rec = take(16, 3)
+            if len(xy_rec.payload) < 8 or len(xy_rec.payload) % 8 != 0:
+                raise _error(source, xy_rec, 'InvalidGdsRecordType', 'invalid BOUNDARY XY payload size')
+            end = take(17, 0, 0)
+            raw_length = end.offset + 4 - boundary.offset
+            raw_slice = source.data[boundary.offset:boundary.offset + raw_length]
+            if key not in layer_map:
+                if (spec.unknown_stream_key_policy == 'passthrough_readonly'
+                        and ('BOUNDARY', layer_num, datatype) in spec.passthrough_stream_keys):
+                    passthrough_records.append({
+                        'kind': 'UNKNOWN_STREAM_KEY', 'element': 'BOUNDARY',
+                        'layer': layer_num, 'subtype': datatype,
+                        'raw_bytes': raw_slice, 'byte_offset': boundary.offset,
+                        'record_index': boundary.index, 'record_count': 5,
+                        'byte_length': raw_length, 'text_string': None,
+                    })
+                    continue
+                raise _error(source, layer_rec, 'UnknownStreamKey', f'undeclared BOUNDARY layer/datatype {key}', 'unsupported')
+            canonical_layer, role = layer_map[key]
+            rect_result = _try_rectangle(xy_rec)
+            if rect_result is None:
+                if spec.nonrectangle_policy == 'passthrough_readonly_nonconductor' and role == 'marker':
+                    passthrough_records.append({
+                        'kind': 'NONRECT_BOUNDARY', 'element': 'BOUNDARY',
+                        'layer': layer_num, 'subtype': datatype,
+                        'raw_bytes': raw_slice, 'byte_offset': boundary.offset,
+                        'record_index': boundary.index, 'record_count': 5,
+                        'byte_length': raw_length, 'text_string': None,
+                    })
+                    continue
+                _rectangle(source, xy_rec)
+                raise AssertionError('unreachable')
+            xy, bbox = rect_result
+            elements.append({'element': 'BOUNDARY', 'layer': layer_num, 'datatype': datatype,
+                             'canonical_layer': canonical_layer, 'xy': xy, 'bbox': bbox,
+                             'byte_offset': boundary.offset, 'record_index': boundary.index,
+                             'xy_byte_offset': xy_rec.offset + 4, 'xy_record_index': xy_rec.index,
+                             'byte_length': raw_length})
+        else:
+            # TEXT element (only reachable when spec.text_policy == 'passthrough_readonly')
+            start_rec = take(12, 0, 0)
+            layer_rec = take(13, 2, 2)
+            texttype_rec = take(22, 2, 2)
+            layer_num = struct.unpack('>h', layer_rec.payload)[0]
+            texttype = struct.unpack('>h', texttype_rec.payload)[0]
+            while cursor < len(records) and records[cursor].kind in (23, 33, 15, 26, 27, 28):
+                cursor += 1
+            take(16, 3, 8)
+            string_rec = take(25, 6)
+            raw_text = string_rec.payload[:-1] if string_rec.payload.endswith(b'\x00') else string_rec.payload
+            try:
+                decoded_text = raw_text.decode('ascii')
+            except UnicodeDecodeError as exc:
+                raise _error(source, string_rec, 'InvalidGdsName', 'TEXT STRING must be ASCII') from exc
+            while cursor < len(records) and records[cursor].kind in (43, 44):
+                cursor += 1
+            end = take(17, 0, 0)
+            raw_length = end.offset + 4 - start_rec.offset
+            raw_slice = source.data[start_rec.offset:start_rec.offset + raw_length]
+            passthrough_records.append({
+                'kind': 'TEXT', 'element': 'TEXT',
+                'layer': layer_num, 'subtype': texttype,
+                'raw_bytes': raw_slice, 'byte_offset': start_rec.offset,
+                'record_index': start_rec.index, 'record_count': end.index - start_rec.index + 1,
+                'byte_length': raw_length, 'text_string': decoded_text,
+            })
     take(7, 0, 0)
     if cursor < len(records) and records[cursor].kind == 5:
         raise _error(source, records[cursor], 'UnsupportedGdsHierarchy', 'additional cells are outside flat single-cell profile', 'unsupported')
     take(4, 0, 0)
     if cursor != len(records):
         raise _error(source, records[cursor], 'TrailingGdsRecords', 'records follow ENDLIB')
-    return freeze_map({'schema_version': 'layauto-gds-evidence/1', 'top': top,
-                       'library': library, 'library_timestamps': lib_dates.payload,
-                       'cell_timestamps': cell_dates.payload, 'elements': elements,
-                       'units': units, 'stream_record_count': len(records),
-                       'source': {'uri': source.uri, 'sha256': source.sha256},
-                       'raw_document': source.data})
+    payload: dict[str, object] = {
+        'schema_version': 'layauto-gds-evidence/1', 'top': top,
+        'library': library, 'library_timestamps': lib_dates.payload,
+        'cell_timestamps': cell_dates.payload, 'elements': elements,
+        'units': units, 'stream_record_count': len(records),
+        'source': {'uri': source.uri, 'sha256': source.sha256},
+        'raw_document': source.data,
+    }
+    if not spec.is_legacy:
+        payload['stream_version'] = stream_version
+        payload['passthrough_records'] = passthrough_records
+    return freeze_map(payload)

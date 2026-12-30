@@ -48,7 +48,7 @@ def _read(source: SourceFile, tech: FrozenMap) -> _Fields:
         cell = text(top['name'])
         loc = mapping(top['field_sources'])
         fields[cell + '/pins'] = _Field(list(sequence(top['pins'])), _line(loc['name']))
-        fields[cell + '/globals'] = _Field(list(sequence(top['globals'])), _line(loc['name']))
+        fields[cell + '/globals'] = _Field(sorted(text(g) for g in sequence(top['globals'])), _line(loc['name']))
         for device in _rows(top['devices']):
             path = cell + '/' + text(device['name'])
             loc = mapping(device['field_sources'])
@@ -68,8 +68,8 @@ def _current(ctx: ValidationInputs) -> _Fields:
     for i, top in enumerate(_rows(current['cells'])):
         cell = _name(top['id'])
         path = f'{root}/cells/{i}'
-        for key, field in (('pins', 'ports'), ('globals', 'globals')):
-            fields[f'{cell}/{key}'] = _Field([_name(p) for p in _rows(top[field])], f'{path}/{field}')
+        fields[f'{cell}/pins'] = _Field([_name(p) for p in _rows(top['ports'])], f'{path}/ports')
+        fields[f'{cell}/globals'] = _Field(sorted(_name(p) for p in _rows(top['globals'])), f'{path}/globals')
         for j, device in enumerate(_rows(top['devices'])):
             name = cell + '/' + _name(device['id'])
             origin = f'{path}/devices/{j}'

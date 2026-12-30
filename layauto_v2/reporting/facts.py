@@ -146,7 +146,31 @@ def build_reports(repository: PublicationRepository, ctx: ValidationInputs, vali
         raise ValueError('audit binding differs from the frozen RunRecord')
     cell = text(mapping(ctx.snapshot.state['geometry'])['top'])
     coordinates = mapping(ctx.snapshot.state['coordinates'])
-    policy = mapping(mapping(ctx.inputs['policies'])['validation_policy'])
+    policies = mapping(ctx.inputs['policies'])
+    policy = mapping(policies['validation_policy'])
+    limitations = mapping(policies['limitations'])
+    header = mapping(ctx.inputs['header'])
+    tech_bundle = mapping(ctx.inputs['tech_bundle'])
+    header_tool = mapping(header['tool'])
+    provenance = {
+        'classification': header['classification'],
+        'assurance': header['assurance'],
+        'header_tool': {
+            'executed': header_tool['executed'],
+            'name': header_tool['name'],
+            'version': header_tool['version'],
+        },
+        'lvs_completion_status': header['lvs_completion_status'],
+        'lvs_match_status': header['lvs_match_status'],
+        'tech_profile_id': tech_bundle['profile_id'],
+        'tech_classification': tech_bundle['classification'],
+        'limitations_ref': header['limitations_ref'],
+        'limitations_summary': {
+            'tool_captured': limitations['tool_captured'],
+            'real_tool_executed': limitations['real_tool_executed'],
+            'no_product_acceptance_claim': limitations['no_product_acceptance_claim'],
+        },
+    }
     report = FrozenMap({
         'schema_version': 'layauto-run-report/1', 'cell': cell,
         'run': {
@@ -164,6 +188,7 @@ def build_reports(repository: PublicationRepository, ctx: ValidationInputs, vali
             'config': ctx.inputs['config'], 'gds': _input_gds(ctx), 'tech_bundle': coordinates['tech_bundle'],
             'coordinate_model': coordinates['model_id'], 'coordinate_unit': coordinates['unit_id'],
             'command': None, 'command_note': 'The fixture reader acquired the inputs in process.',
+            'provenance': provenance,
         },
         'devices': _devices(ctx, target, planning, cell),
         'planning': {
