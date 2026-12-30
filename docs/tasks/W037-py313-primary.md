@@ -11,7 +11,7 @@
 | 授权依据与范围 | 用户 2026-12-17 / 2026-12-21 确认：采用方案 2A（服务器已有 Python 3.13 + 明文纯 Python `PyYAML`），并将项目转换为以 Python 3.13 为主、保留 `>=3.10` 兼容底线（选项 A）。仅允许修改 3.13 兼容性必要修复、版本/环境文档与打包声明，不改业务物理语义 |
 | 本次范围 / 非目标 | 范围：3.13 全量回归、方案 2A 纯 Python `yaml/` 运行期探针、必要 3.13 兼容性小修、`pyproject.toml` 元数据与环境/验证文档更新（`docs/environment/local-setup.md`、`docs/environment/m1-server-trial.md`、`docs/collaboration/rules.md` 若涉及双版本说明仅同步主/底线解释器清单）。非目标：不做去硬编码改造（归 [W038](W038-profile-dehardcoding.md)）、不改 W035/W036 任务或 `docs/current-work.md`（留给 PM 合并集成时统一更新）、不打最终服务器 Release 包（归 [W039](W039-m1-trial-release.md)） |
 | 架构依据 | [架构 §11.1](../architecture.md#111-建议-package-layout)、[§11.15](../architecture.md#1115-模块依赖方向与边界测试)、[路线图 R28 / U05](../roadmap.md#4-首版要求到验收的覆盖)（基于 `main@814a1fd`） |
-| 当前阶段 / 阻塞 | 可执行；分支建议 `codex/w037-py313-primary`；阻塞：无 |
+| 当前阶段 / 阻塞 | 已验收；执行分支 `codex/w037-py313-primary`，经 PR 合入 `main`；阻塞：无 |
 | 负责人 | PM 规划；执行与独立 review 由独立会话承接 |
 
 ### 验收项
@@ -84,4 +84,15 @@
 
 ## PM 验收与交接（PM）
 
-- 当前状态：可执行（用户已确认方案与任务卡，待执行会话认领）。
+- **验收状态**：**已验收（2026-12-30）**。受审与交付分支 `codex/w037-py313-primary`（Review 定稿提交 `7f943cf2dc1964c7800f7e74d26256de37501483`，统一受测修复提交 `1c48610ed9123228459134a2cea59b28819e9d7c`）直接基于 `main@9532cb0`，合入前产品/测试/配置树哈希逐字节不变（`layauto_v2/` tree `f5d887885ceaa89f74ecf1e3ff24bfddb3e6cc46`、`tests/` tree `73d719de87a04d93b1d0ded5b3ff5d63e6955689`、`pyproject.toml` blob `096197caca723b44e2adb2b46348685af968d3af`），无合并冲突。
+- **要求覆盖与 Findings 处置核对**：
+  - **A1–A4 全部满足**：Python 3.13.18 主版本与 Python 3.10.22 兼容底线全量 2,307 项（+ 8 subtests）通过；方案 2A 纯 Python `PyYAML 6.0.5` 隔离探针通过（`rc=0`、`stderr=0` 字节）；选项 A 声明（`requires-python >= 3.10`、主版本 Python 3.13、双解释器阶段矩阵 `Python 3.13（主）+ Python 3.10（兼容底线）`）已同步至 `pyproject.toml`、`docs/environment/local-setup.md`、`docs/environment/m1-server-trial.md` 与 `docs/collaboration/rules.md`。
+  - **Findings 处置**：Round 1 阻塞项 **R1**（POSIX 符号链接循环逃逸路径）与 **R2**（同提交双解释器全量矩阵）均经 Round 2 独立 review（[W037/code-review.md](W037/code-review.md)）确认闭合，剩余阻塞项为 **0**；非阻塞观察 O1–O3 接受保留。
+  - **非目标保护**：`docs/current-work.md`、W035/W036、W038、W039、`legacy_mvp/` 均未改动，避免与并行分支 `codex/w035-body-rejection-phase` 产生合并冲突。
+- **PM 验证分工与证据复用（按 [verification-reuse](../collaboration/rules.md#verification-reuse)）**：
+  - **PM 本次实跑**：核对全量 diff 与 `git merge-base main`（`9532cb0`，零分叉）；独立校验 `docs/tasks/W037/source.sha256`（392/392 OK）及 `dual-full-evidence.tar.gz` / `collection.tsv` / `plan2a-summary.json` 摘要；独立脚本解析 `dual-full-evidence.tar.gz` 中全部 411 份分片 `.json` 与原始 `.log`（确认 Python 3.13.18 139 片与 Python 3.10.22 272 片均绑定 `1c48610` 源码树、`dirty=""`、`rc=0`，各闭合 2,307 唯一 PASSED + 8 subtests、0 failed/skipped，且与 `collection.tsv` 严格相等）；校验 5 份相关文档 51 处链接与锚点（0 错误）；在本地环境（Python 3.12.3 + pytest 9.2.0）实跑 `tests/unit/test_w037_py313_compat.py` **19/19 passed**（2.87s），并运行 `mypy` 核验改动模块（`layauto_v2/importers/reader.py`、`layauto_v2/pipeline.py`）0 错误（本地 pipx mypy 环境仅缺未改动文件 `config.py` 的 `types-PyYAML` stub）。
+  - **按身份采信**：因合并树与 `1c48610` / `7f943cf` 的 `layauto_v2/`、`tests/`、`pyproject.toml` 逐字节一致，按身份采信受测提交 `1c48610` 上已由执行与 Round 2 独立 reviewer 双向核验的 Python 3.13.18 与 Python 3.10.22 双版本全量 2,307 项测试、`mypy` 142 文件 0 错误、构建/干净 wheel 安装冒烟及 A2 方案 2A 隔离探针结果，不重复机械全量回归。
+  - **未覆盖与限制**：隔离生产服务器真实 OS/glibc/PDK/Calibre 实测留待 [W038](W038-profile-dehardcoding.md) 完成后经 [W039](W039-m1-trial-release.md) 上机验证；非 POSIX 路径兜底未在 Windows 实测。
+  - **补跑触发条件**：合入 `main` 后若后续再改动 `layauto_v2/`、`tests/`、`pyproject.toml` 或与 W035/W036/W038 合流，按规则在对应合并版本补跑受影响范围或双解释器集成验证。
+- **集成安排**：按用户 2026-12-30 明确授权，在 `codex/w037-py313-primary` 提交本 PM 验收记录后创建 PR 并以普通 merge 合入 `main`（保留原分支）；`docs/current-work.md` 留待并行 W035 合并或统一同步时更新以保持零冲突。
+- **下一步**：继续推进 [W038](W038-profile-dehardcoding.md)（去硬编码配置化 + ASAP7 风格第二套合成样本），并在其合入 `main` 后以 Python 3.13 主版本推进 [W039](W039-m1-trial-release.md) 服务器初测 Release。
