@@ -140,3 +140,48 @@
 
 - **Verdict**：**`approved`**。W038 Gaps 1–4 去硬编码实施、D1–D4 决策落实、`PR-13` 护栏及全部 R1 Findings（`CR-01`–`CR-08`）均已闭合，具备交 PM 验收与按授权集成的技术就绪度。
 
+---
+
+## 6. R3 独立复核（`3f8d328` / `R3-01`–`R3-05`）
+
+### 6.1 R3 复核元数据与受审身份
+
+| 字段 | 内容 |
+| --- | --- |
+| 角色 | 独立代码 Reviewer（R3 复核，完整保留 R1 与 R2 原始记录不变） |
+| 复核基线与提交 | 分支 `codex/w038-profile-dehardcoding`，受审提交 `3f8d3287570eab922a2ecbdcf3b7e3604329a154`（父提交 `8d1e55311d8ae2a474c7184e61587c5e7b2cbe62`，审查增量 `8d1e553..3f8d328`，复核前工作区完全干净） |
+| 变更范围 | 6 个运行时模块（`domain/tech_roles.py`、`importers/calibre.py`、`importers/cdl.py`、`importers/gds.py`、`state/regions.py`、`tech/_generic_schemas.py`）、2 个测试文件（`tests/unit/test_w038_dialects.py`、`tests/contracts/test_w038_dehardcoding.py`）与执行记录 `docs/tasks/W038-profile-dehardcoding.md`（未触碰 `docs/current-work.md`、`pyproject.toml`、`legacy_mvp/` 或 W035/W036 文件） |
+| R3 结论（Verdict） | **`approved`**（全部 5 项外部 Review Findings `R3-01`–`R3-05` 均已独立验证 **Closed**，无新增 finding） |
+
+### 6.2 外部 Review Findings（`R3-01`–`R3-05`）关闭核验表
+
+| ID | 原级别 | R3 状态 | 复核依据（源码位置 + 独立验证） |
+| --- | --- | --- | --- |
+| **R3-01** | P1 | **Closed** | `layauto_v2/tech/_generic_schemas.py:778`（`validate_generic_tech_cross_fields`）、`layauto_v2/domain/tech_roles.py:153`（`resolve_tech_roles`）将 `cut_target` 收紧至 `('interconnect', 'gate')`，`layauto_v2/state/regions.py:156-159` 补充防御性 `UnsupportedCutTarget` 守卫。独立测试 `test_r3_diffusion_cut_rejected_and_query_provenance_matches_dialect`（1/1 passed）与 R3 对抗探针 1 确认 `diffusion` 与 `body` 层 `cut_target` 均在准入与纯领域层严格拒绝（`LayerMapConflict` / `ValueError`），同时 `gate`/`interconnect` cut 保持正常。 |
+| **R3-02** | P1 | **Closed** | `layauto_v2/tech/_generic_schemas.py:808-818` 与 `layauto_v2/importers/cdl.py:185-195` 在 `parameter_key_case == 'insensitive'` 下按 `sorted(...)` 确定性顺序检测大小写折叠冲突并统一报 `ModelDeclarationConflict`。独立在 `PYTHONHASHSEED=1` 与 `PYTHONHASHSEED=99` 两种子下复跑 `tests/unit/test_w038_dialects.py`（8/8 passed）均稳定通过，零哈希顺序不确定性。 |
+| **R3-03** | P1 | **Closed** | `layauto_v2/tech/_generic_schemas.py:626-633` 强制 5 个核心 FinFET 轴（`fins_per_finger`/`finger_count`/`multiplicity`/`channel_length`/`fin_width`）均须属于 `required_parameters \| default_parameters`（否则 `ModelDeclarationConflict`），`layauto_v2/importers/cdl.py:241-244` 补充运行时 5 核心轴齐全守卫（否则 `MissingCdlParameter`）。独立 R3 对抗探针 2 逐一将全部 5 个核心轴单独置入 `optional_parameters`（无 default）均触发 `ModelDeclarationConflict`。 |
+| **R3-04** | P2 | **Closed** | `layauto_v2/importers/gds.py:147-162,234,248` 对 `UNKNOWN_STREAM_KEY` 与 `NONRECT_BOUNDARY` 两类透传 `BOUNDARY` 统一施加 `_validate_polygon_xy`（≥4 点闭合、≥3 不同顶点、纯整数鞋带面积非零，否则 `InvalidGdsPolygon`）；`:272-313` 对透传 `TEXT` 强制标准 GDSII 子记录顺序/类型/长度/`PATHTYPE ∈ {0,1,2,4}`/`REAL8`（`MAG > 0`、`ANGLE` 合法）/`STRING`（≤512B 可打印 ASCII 无内嵌 NUL）与成对 `PROPATTR`+`PROPVALUE`（≤128B 可打印 ASCII）。独立 R3 对抗探针 3 覆盖未闭合 `UNKNOWN_STREAM_KEY` 多边形、负 `MAG`、非规格化 `ANGLE` REAL8、`PATHTYPE` 乱序置于 `PRESENTATION` 前、超长 `STRING`(514B)、含内嵌 NUL `STRING` 及超长 `PROPVALUE`(130B)，全部按预期 typed-fail。 |
+| **R3-05** | P2 | **Closed** | `layauto_v2/importers/calibre.py:70-94,282-284` 按方言动态生成 `vertices_nm` 与 `unit` 的 `derivation` 字符串（保留 `is_legacy` 精确旧串），全仓 `rg` 确认再无其它 `raw(y,x)` 硬编码。独立实跑 `test_r3_diffusion_cut_rejected_and_query_provenance_matches_dialect` 验证 `(x,y)` 通用方言产出 `raw(x,y) * 1000 / precision nm`，R3 对抗探针 4 实测 `read_inputs(tests/fixtures/w003_m1/site_config.yaml)` 确认 W003 既有溯源字符串逐字节零漂移。 |
+
+### 6.3 R3 验证分工与证据复用（按 `verification-reuse`）
+
+- **本次 R3 Reviewer 独立实跑**（Linux Python 3.12.16 `~/.virtualenvs/layauto/bin/python`，`pytest 9.2.0`，`mypy 2.5.0`，受审提交 `3f8d3287570eab922a2ecbdcf3b7e3604329a154`）：
+  1. 身份与 diff 审计：`git status`、`git rev-parse HEAD` 与 `git show 3f8d328` 逐行核查全部 6 个运行时模块与 2 个测试文件改动；`rg` 全仓核查 `raw(y,x)` 仅存 `calibre.py:86` 旧版兼容分支。
+  2. `mypy --strict` 覆盖全部 6 个修改运行时模块（`domain/tech_roles.py`、`importers/calibre.py`、`importers/cdl.py`、`importers/gds.py`、`state/regions.py`、`tech/_generic_schemas.py`）：**0 issues**。
+  3. `tests/unit/test_w038_dialects.py` 在 `PYTHONHASHSEED=1`（**8/8 passed**, 0.34s）与 `PYTHONHASHSEED=99`（**8/8 passed**, 0.28s）下双种子通过。
+  4. `pytest -q tests/contracts/test_w038_dehardcoding.py -k test_r3_diffusion_cut_rejected_and_query_provenance_matches_dialect`：**1/1 passed**（1.40s）。
+  5. **独立 R3 对抗探针脚本（4 组）**：覆盖 `body`/`diffusion` cut 拒绝、5 个核心轴逐一缺省拒绝、7 类 GDS 透传边界畸形（含 `UNKNOWN_STREAM_KEY`、负 `MAG`、坏 `ANGLE`、乱序 `PATHTYPE`、超长/内嵌 NUL `STRING`、超长 `PROPVALUE`）以及 W003 真实样本 `read_inputs` 溯源零退化：**全部通过**。
+- **按身份采信**：
+  - 执行者在同提交 `3f8d328` 对应代码上报告的 W005/W007 零退化回归（306/306 passed）与完整 Stage 1–6 `test_full_pipeline_generic_profile_sub_nm_dual_cut_passthrough_and_golden_free_stage6` / `test_sd_split_axis_and_neutral_connectivity_coverage_labels`；
+  - `8d1e553` 以来未触碰模块对应的既有回归与 R27 边界集（`3f8d328` 未引入任何新跨层依赖）。
+- **未覆盖 / 延后**：
+  - 独立 ASAP7 风格合成样本包（`tests/fixtures/asap7_synth_m1/`）按 D3 后置至独立 `W` 任务；
+  - Python 3.13 双解释器全量集成回归留待合并后阶段验收执行。
+- **补跑触发条件**：
+  - 若后续追加代码变更、与并行分支（W035/W036/W037）合并或合入 `main` 进入阶段验收，须在最终集成版本上执行受影响回归与双解释器全套验证。
+
+### 6.4 R3 最终结论
+
+- **Verdict**：**`approved`**。提交 `3f8d3287570eab922a2ecbdcf3b7e3604329a154` 完整且安全地关闭了全部 5 项外部 review 发现（`R3-01`–`R3-05`），保持 W003/W004 零退化与 `mypy --strict` 清洁，具备交付 PM 验收与按授权推送/集成的就绪度。
+
+

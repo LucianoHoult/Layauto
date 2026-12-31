@@ -130,6 +130,23 @@
   - **按身份采信**：执行者在 R2 同 SHA-256 工作区报告的 `tests/unit/`（409+7）及其余新增合同测试，以及 R1 未改动的 51 个模块对应的 R27 边界集（`test_w006/w023/w024/w027_boundaries.py`、`test_w006_publication.py`，R1 70/70 passed）与既有回归。
   - **未覆盖 / 补跑触发条件**：ASAP7 独立合成样本包按 D3 后置至后续 `W` 任务；Python 3.13 双解释器全量回归留待合并后阶段验收。若合并前修改源码/测试/依赖或解决并行分支冲突，须重跑受影响回归与集成验证。
 
+### A4 独立代码 Review — R3 复核（提交 `3f8d328` / 外部 Findings `R3-01`–`R3-05`）
+
+- **R3 复核结论**：**`approved`**（针对外部 Review 提出的 5 项 Findings `R3-01`–`R3-05`，在提交 `3f8d3287570eab922a2ecbdcf3b7e3604329a154`（`8d1e553..3f8d328`）上逐项源码核验并经独立对抗探针与双种子单测复测，**5/5 全部 Closed**，无新增 finding）。
+- **评审报告与受审身份**：
+  - 独立代码评审报告：[docs/tasks/W038/code-review.md](W038/code-review.md) §6（SHA-256: `0da372320fd1636de5b1d3952ee07c992b1c52ae95fb1f5057495d76dc707628`，完整保留 R1/R2 记录并追加 R3 复核表）。
+  - 受审提交：`codex/w038-profile-dehardcoding` @ `3f8d3287570eab922a2ecbdcf3b7e3604329a154`（父提交 `8d1e55311d8ae2a474c7184e61587c5e7b2cbe62`，复核前工作区干净；仅改动 6 个运行时模块、2 个 W038 测试文件与执行记录，未越界修改 `docs/current-work.md`、`pyproject.toml`、`legacy_mvp/` 或 W035/W036 文件）。
+- **`R3-01`–`R3-05` 关闭摘要**：
+  - `R3-01`（P1，Closed）：`tech/_generic_schemas.py:778`、`domain/tech_roles.py:153` 与 `state/regions.py:156-159` 三层收紧 `cut_target` 至 `interconnect`/`gate`，独立复测确认 `diffusion` 与 `body` 层 cut 均被拒绝。
+  - `R3-02`（P1，Closed）：`tech/_generic_schemas.py:808-818` 与 `importers/cdl.py:185-195` 按确定性排序检测大小写折叠冲突（`ModelDeclarationConflict`），在 `PYTHONHASHSEED=1,99` 下 `test_w038_dialects.py` 8/8 稳定通过。
+  - `R3-03`（P1，Closed）：`tech/_generic_schemas.py:626-633` 与 `importers/cdl.py:241-244` 强制 5 个核心 FinFET 轴必落入 `required_parameters | default_parameters` 且运行时齐全；独立探针逐一验证全部 5 轴缺省均被拒。
+  - `R3-04`（P2，Closed）：`importers/gds.py:147-162,234,248,272-313` 补齐透传 `BOUNDARY` 多边形合法性（`InvalidGdsPolygon`）与严格 GDSII `TEXT` 子记录顺序/类型/长度/REAL8/ASCII/成对 `PROPATTR`+`PROPVALUE` 校验；独立探针验证 7 类边界畸形均 typed-fail。
+  - `R3-05`（P2，Closed）：`importers/calibre.py:70-94,282-284` 按方言轴序/单位生成溯源串，全仓 `rg` 确认无其它 `raw(y,x)` 残留；独立验证 `(x,y)` 通用方言产出 `raw(x,y)` 且 W003 既有样本溯源逐字节零漂移。
+- **R3 验证分工（按 `verification-reuse`）**：
+  - **本次实跑**：`git show 3f8d328` 逐行审计；6 个修改模块 `mypy --strict`（0 issues）；`test_w038_dialects.py`（`PYTHONHASHSEED=1` 与 `99` 均 8/8 passed）；`test_r3_diffusion_cut_rejected_and_query_provenance_matches_dialect`（1/1 passed）；独立 R3 对抗探针（4 组全部通过）。
+  - **按身份采信**：执行者在 `3f8d328` 同源上报告的 W005/W007 零退化回归（306/306）与完整 Stage 1–6 合同测试，以及 `8d1e553` 以来未改动模块的既有回归与 R27 边界集。
+  - **未覆盖 / 补跑触发条件**：ASAP7 独立样本包按 D3 后置至独立 `W` 任务；Python 3.13 双解释器全量回归留待合入后阶段验收；后续如再改代码或合并并行分支须重跑受影响回归。
+
 ## PM 验收与交接（PM）
 
 - 当前状态：可执行（用户已确认任务卡；第一步仅执行 A1 方案与独立方案 review，经 PM 接收后进入代码实施）。
