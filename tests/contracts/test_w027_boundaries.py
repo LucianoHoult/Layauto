@@ -1,6 +1,7 @@
 """Stage 5 close, replay and failure recovery on real process-local publications."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import sys
 from threading import Barrier
 
 import pytest
@@ -71,7 +72,7 @@ def test_checked_material_is_bound_to_this_repository_run_and_version(baselines,
     prepared = pipeline.prepare_stage5(repo, req)
     before = repo.snapshot()
     conflict('BindingConflict', repo.close_stage5, foreign, prepared)
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError if sys.version_info >= (3, 13) else ValueError, match='_issuer'):
         replace(prepared, rules=None)
     for changed in (replace(req, expected_head_ref=other_context.head_ref),
                     replace(req, lineage_id=foreign.lineage_id)):

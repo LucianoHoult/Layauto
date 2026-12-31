@@ -11,7 +11,7 @@
 | 授权依据与范围 | 用户 2026-12-17 / 2026-12-21 确认：在单一读入与核心逻辑上开放配置、去除 toy/synthetic 硬编码，并以第二套不同工艺风格的合成样本（如 ASAP7 风格）做对照验证。若期间用户提供 [服务器只读脱敏格式采样清单](../environment/server-format-sampling.md) 的现场记录，可直接并入 A1 方案范围；未提供时不阻塞启动 |
 | 本次范围 / 非目标 | 范围：输入 schema/mode 解耦、GDS/CDL/Calibre query 方言配置化、规范层名/连接器/模型名数据驱动、Stage 6 无 `fixture_oracle` 自一致性验证模式、W003/W004 零退化回归、以及第二套 ASAP7 风格 synthetic fixture 与端到端测试。非目标：不实现 M2 物理修改/shrink（归 W033 及后续 M2）、不实现 live Calibre 执行器（G5）、不将 ASAP7 风格样本宣称为真实商业 PDK 或关闭 [W002 G1–G4](W002-first-input-admission.md)、不修改 `docs/current-work.md` 或 W035/W036 文件（留待集成） |
 | 架构依据 | [§2.2–2.7](../architecture.md#2-总体数据流与阶段边界)、[§3.1–3.6](../architecture.md#3-事实源状态所有权与派生视图)、[§4.1–4.8](../architecture.md#4-layer-tier-与物理实体抽象)、[§5.1–5.9](../architecture.md#5-lvs--calibre-annotation-boundary)、[§10.1–10.6](../architecture.md#10-export生产工具交互与验证)、[§12.1–12.8](../architecture.md#12-配置tech-bundle-与环境边界)（基于 `main@814a1fd`） |
-| 当前阶段 / 阻塞 | 可执行（第一步仅做 A1 方案与独立方案 review）；分支建议 `codex/w038-profile-dehardcoding`；阻塞：无 |
+| 当前阶段 / 阻塞 | **W038a 已验收**（经 PR 合入 `main`；独立 ASAP7 风格合成样本包按 D3 拆归后续 **W040**）；分支 `codex/w038-profile-dehardcoding`；阻塞：无 |
 | 负责人 | PM 规划；执行与独立 review（方案 review + 代码 review）由专门会话承接 |
 
 ### 已盘点的核心硬编码 Gap（A1 方案须逐项覆盖）
@@ -149,4 +149,23 @@
 
 ## PM 验收与交接（PM）
 
-- 当前状态：可执行（用户已确认任务卡；第一步仅执行 A1 方案与独立方案 review，经 PM 接收后进入代码实施）。
+- **验收状态**：**W038a 已验收（2026-12-31）**。按用户确认的路径 2（先合流 W038a 解锁 [W039](W039-m1-trial-release.md)）与方案决策 **D1–D4**（均采纳选项 A），正式验收 W038a 交付范围（全部 4 类去硬编码：模式/状态解耦与诚实校验、GDS/CDL/Calibre query 方言配置化与受控透传、层名/连接器/模型名全角色数据驱动、Stage 6 无 `fixture_oracle` 自一致性模式，以及 `test_w038_dehardcoding.py` 内置亚纳米/双 Cut/透传/无 golden 端到端合同测试）。原 A3 中的独立目录 ASAP7 风格合成样本包（`tests/fixtures/asap7_synth_m1/` 与独立生成/验算脚本）按 **D3** 明确拆出归后续 **W040**，不冒记为已完成。
+- **审阅闭合与合流变更核对**：
+  - 方案复核（[plan-review.md](W038/plan-review.md)，`PR-01`–`PR-11` 全闭合，`PR-12`/`PR-13` 已落实）、R1/R2 独立代码复核（[code-review.md](W038/code-review.md) §1–§5，`CR-01`–`CR-08` 8/8 Closed）及 R3 独立代码复核（[code-review.md](W038/code-review.md) §6，`ce4d99a`，`R3-01`–`R3-05` 5/5 Closed）均获 **`approved`**，剩余阻塞项为 **0**。
+  - **合流 `main@c6dea1d`（W037）的 PM 最小集成整理**：
+    1. 解决 [`layauto_v2/importers/reader.py`](../../layauto_v2/importers/reader.py) 末尾 1 处 2 行返回变量名冲突（保留 `main`/W037 的 `completed: ParseResult = done.value`），[`layauto_v2/pipeline.py`](../../layauto_v2/pipeline.py) 自动干净合并；
+    2. 将 W038 新增的 2 个领域模块 `layauto_v2/domain/profile_dialects.py` 与 `layauto_v2/domain/tech_roles.py` 补入 [`pyproject.toml`](../../pyproject.toml) 的 `[tool.mypy].files` 列表；
+    3. 保持 `docs/current-work.md`、`legacy_mvp/` 与 W035/W036 文件零改动，不增加与并行 W035 分支的文档冲突。
+- **PM 验证分工与证据复用（按 [verification-reuse](../collaboration/rules.md#verification-reuse)）**：
+  - **PM 在合并候选版本上实跑（Linux x86_64，Python 3.13.18 + pytest 9.2.0 + mypy 2.5.0 + PyYAML 6.0.5 + build 1.6.1）**：
+    1. 全量 `mypy --strict`（`python_version = "3.10"`）：**`Success: no issues found in 145 source files`**（覆盖全部新增模块）；
+    2. 全量 `tests/unit/` + R27 架构边界（`test_w006_boundaries.py`、`test_w023_boundaries.py`、`test_w024_boundaries.py`）：**434/434 passed**（353.33s，含 `test_w038_dialects.py` 8/8 与 `test_w037_py313_compat.py` 19/19）；
+    3. 完整 `tests/contracts/test_w038_dehardcoding.py` 全部 **9/9 passed**（第 1 批 5/5 耗时 529.01s + 第 2 批 4/4 耗时 311.80s，含亚纳米/双 Cut/透传/无 golden Stage 1–6、`tool_captured`、间距/包围违例、导体非矩形拒绝、`sd_split_axis`、整刻度/跨刻度透传拒绝、synthetic `pdk_declared` 拒绝及 R3 回归）；
+    4. 新鲜 `python -m build`：`layauto-0.2.0-py3-none-any.whl` 构建通过（170 项，3 个新模块与 `py.typed` 齐全，0 杂项）；
+    5. AST 三方依赖审计确认 `layauto_v2/` 仍仅在 `importers/config.py` 导入 `yaml`（方案 2A 零破坏）；W038 四份文档 69/69 文件链接有效。
+  - **按身份采信**：沿用 R2/R3 在同源 `8d1e553`/`3f8d328` 上已实跑通过的既有合同回归（W005/W007 306/306、W006/W008/W010/W018/W019/W026/W027/W029/W030 与 R27 边界集）及独立对抗探针（`PYTHONHASHSEED` 双种子、7 类 GDS 透传畸形等），本次合流仅改动 `reader.py` 2 行等价命名与 `pyproject.toml` mypy 列表。
+  - **未覆盖与限制**：全仓 2,300+ 用例的 **Python 3.13（主）+ Python 3.10（底线）双解释器阶段全量回归** 留待后续 W035 合流后的阶段集成节点统一执行；独立 ASAP7 风格合成样本包拆归 **W040**；真实商业 PDK / 隔离服务器实测仍待 [W039](W039-m1-trial-release.md) 上机验证。
+  - **补跑触发条件**：后续合入 W035（重叠 6 个核心文件）或改动 `layauto_v2/`/`tests/`/`pyproject.toml` 时，须在合并版本上补跑受影响合同回归并在阶段节点补跑双解释器全量。
+- **集成状态与下一步**：
+  - 按用户 2026-12-31 路径 2 授权，在 `codex/w038-profile-dehardcoding` 提交合流与 PM 验收记录后，创建 PR 并以普通 merge 合入 `main`（保留原分支）。
+  - **[W039](W039-m1-trial-release.md) 已解锁**（前置依赖 W037 + W038a 均已合入 `main`；按用户指示 `tools/preflight_inspect.py` 暂不加入 W039）。并行继续等待 W035（`codex/w035-body-rejection-phase@8326d74`）完成 R5 独立复核后再合流含 W038a 的 `main`；独立 ASAP7 样本包待另立 **W040** 推进。

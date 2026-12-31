@@ -1,20 +1,22 @@
 # 本地开发环境
 
-文档整理：2026-09-08。机器配置和测试结果沿用 2026-09-02 的历史记录，
-本轮未重新安装依赖或重跑测试。使用前按下列命令检查当前环境。
+版本策略更新：2026-12-26（[W037](../tasks/W037-py313-primary.md)，选项 A）。
+项目主解释器已切换为 **Python 3.13**，同时保留 `requires-python = ">=3.10"` 与 `mypy` `python_version = "3.10"` 兼容底线；
+阶段或里程碑的双解释器全量回归矩阵为 **Python 3.13（主）+ Python 3.10（兼容底线）**。
+下文“在这台 Mac 上开始”中的 2026-09-02 配置表与归档基线保留为历史记录，使用前按命令检查当前环境。
 开发范围以[架构](../architecture.md)为准，当前任务见[当前工作入口](../current-work.md)。
 
 ## 在这台 Mac 上开始
 
-| 项目 | 2026-09-02 配置记录 |
+| 项目 | 2026-09-02 历史配置记录 |
 | --- | --- |
 | 工作目录 | `$HOME/Library/Mobile Documents/com~apple~CloudDocs/Work/个人项目/Layauto` |
 | 仓库 | `https://github.com/LucianoHoult/Layauto.git` |
-| Python | Anaconda Python 3.11.5；系统 Python 3.9.6 不满足项目要求 |
+| Python | 历史为 Anaconda Python 3.11.5（现主推 Python 3.13，兼容底线 Python 3.10+）；系统 Python 3.9.6 不满足项目要求 |
 | 独立虚拟环境 | `$HOME/.virtualenvs/layauto`，位于 iCloud 之外 |
-| 安装范围 | editable 安装 `.[all]`，包含测试、GDS、KLayout 和可视化依赖 |
+| 安装范围 | editable 安装 `.[gds,drc,test,dev]` 或 `.[all]`，包含测试、类型检查、构建、GDS、KLayout 和可视化依赖 |
 
-优先使用已有环境，不用系统 `/usr/bin/python3`：
+优先使用已有满足版本要求的虚拟环境，不用系统 `/usr/bin/python3`：
 
 ```bash
 cd "$HOME/Library/Mobile Documents/com~apple~CloudDocs/Work/个人项目/Layauto"
@@ -25,28 +27,29 @@ python -c 'import layauto_v2; print(layauto_v2.__file__)'
 ```
 
 编辑器和自动化命令可直接使用 `$HOME/.virtualenvs/layauto/bin/python`。
-该环境依赖创建它的 Anaconda Python；移动或删除后需重建。
+该环境依赖创建它的基础 Python；移动或删除后需重建。
 
 ## 安装或重建
 
-所有主机统一使用 Python 3.10+，依赖以[pyproject.toml](../../pyproject.toml)为准。
+所有主机主推 **Python 3.13**，兼容底线保持 **Python 3.10+**，依赖与 `mypy` 配置以 [pyproject.toml](../../pyproject.toml) 为准（`requires-python = ">=3.10"`、`strict = true`、`python_version = "3.10"`）。
 先确认当前 checkout 已包含包配置修复：`[tool.setuptools.packages.find]` 应限定
 `include = ["layauto_v2*"]`，并声明 `all` extra；不要沿用旧分支的临时安装绕行。
 本地修复可以处于未提交状态；通过 Git 交接给其他主机时，其所用提交也须包含修复。
-需要重建这台 Mac 的环境时，在仓库根目录执行：
+需要重建开发/验证环境时，在仓库根目录使用 Python 3.13 创建独立环境：
 
 ```bash
-"$HOME/anaconda3/bin/python3.11" -m venv "$HOME/.virtualenvs/layauto"
+python3.13 -m venv "$HOME/.virtualenvs/layauto"
 source "$HOME/.virtualenvs/layauto/bin/activate"
-python -m pip install -e '.[all]'
+python -m pip install -e '.[gds,drc,test,dev]'
 ```
 
-其他主机用自己的 Python 3.10+ 创建独立环境，再执行同一 editable 安装命令。
+如需一并安装 `plotly` 等全部可选依赖，可将安装范围改为 `'.[all,dev]'` 或 `'.[all]'`。
+做兼容底线验证或历史主机复现时，可用 Python 3.10 创建独立虚拟环境执行同一安装命令。
 虚拟环境始终留在 iCloud 工作目录之外；安装后运行上面的版本、依赖和导入检查。
 
 ## 测试入口与历史基线
 
-根目录 pytest 排除 `legacy_mvp/`；v2 测试按当前任务的验收范围运行。
+根目录 pytest 排除 `legacy_mvp/`；v2 测试按当前任务的验收范围运行，阶段/里程碑双解释器全量回归固定在 **Python 3.13（主）+ Python 3.10（兼容底线）** 上执行。
 需要检查归档回归时，从仓库根目录进入归档，启用上述环境后执行：
 
 ```bash
