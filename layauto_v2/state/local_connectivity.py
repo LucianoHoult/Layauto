@@ -89,56 +89,106 @@ def unsupported_enclosure_field(rule: FrozenMap) -> str | None:
 
 
 def _check_owners(binding: LocalContactBinding) -> None:
+    from layauto_v2.domain.tech_roles import exact_nm, resolve_tech_roles, rule_evaluator_family
     for owner, kind in ((binding.physical, 'physical'), (binding.drawn, 'drawn'), (binding.rules, 'rules')):
         try:
             validate_payload(owner.payload, kind)
         except SchemaError as exc:
             raise contact_problem(owner.sources[0], exc.path or '/',
                                   'invalid local contact owner: ' + str(exc)) from exc
+    is_legacy = binding.drawn.payload.get('schema_version') == 'w004-tech-owner/2'
     operators = mapping(binding.physical.payload['operators'])
     required = sequence(binding.physical.payload['required_operator_refs'])
-    for name, expected in CONSUMED_PHYSICAL.items():
-        if operators.get(name) != expected or name not in required:
-            raise contact_problem(binding.physical.sources[0], '/operators/' + name.replace('/', '~1'),
-                                  'unsupported or unavailable consumed contact operator')
-    rows = tuple(mapping(row) for row in sequence(binding.drawn.payload['layers']))
-    for name, role in _ROLES.items():
-        matches = [(index, row) for index, row in enumerate(rows) if row.get('name') == name]
-        if len(matches) != 1:
-            raise contact_problem(binding.drawn.sources[0], '/layers', 'local contact layer must resolve uniquely: ' + name)
-        index, row = matches[0]
-        for field, expected in (('role', role), ('purpose', 'drawing')):
-            if row.get(field) != expected:
-                raise contact_problem(binding.drawn.sources[0], f'/layers/{index}/{field}',
-                                      'unsupported local contact layer semantics: ' + name)
-        if name in CONNECTOR_PAIRS:
-            for field, expected in (('electrical_connects', CONNECTOR_PAIRS[name]),
-                                    ('contact_predicate', 'positive_area_overlap_with_exactly_one_effective_region_on_each_side'),
-                                    ('enclosure_rule', 'T05.contact_enclosure')):
+    if is_legacy:
+        for name, expected in CONSUMED_PHYSICAL.items():
+            if operators.get(name) != expected or name not in required:
+                raise contact_problem(binding.physical.sources[0], '/operators/' + name.replace('/', '~1'),
+                                      'unsupported or unavailable consumed contact operator')
+        rows = tuple(mapping(row) for row in sequence(binding.drawn.payload['layers']))
+        for name, role in _ROLES.items():
+            matches = [(index, row) for index, row in enumerate(rows) if row.get('name') == name]
+            if len(matches) != 1:
+                raise contact_problem(binding.drawn.sources[0], '/layers', 'local contact layer must resolve uniquely: ' + name)
+            index, row = matches[0]
+            for field, expected in (('role', role), ('purpose', 'drawing')):
                 if row.get(field) != expected:
                     raise contact_problem(binding.drawn.sources[0], f'/layers/{index}/{field}',
-                                          'unsupported local connector declaration: ' + name)
-        elif any(field in row for field in ('electrical_connects', 'contact_predicate', 'enclosure_rule')):
-            raise contact_problem(binding.drawn.sources[0], f'/layers/{index}',
-                                  'conductor cannot add an undeclared cross-layer contact')
+                                          'unsupported local contact layer semantics: ' + name)
+            if name in CONNECTOR_PAIRS:
+                for field, expected in (('electrical_connects', CONNECTOR_PAIRS[name]),
+                                        ('contact_predicate', 'positive_area_overlap_with_exactly_one_effective_region_on_each_side'),
+                                        ('enclosure_rule', 'T05.contact_enclosure')):
+                    if row.get(field) != expected:
+                        raise contact_problem(binding.drawn.sources[0], f'/layers/{index}/{field}',
+                                              'unsupported local connector declaration: ' + name)
+            elif any(field in row for field in ('electrical_connects', 'contact_predicate', 'enclosure_rule')):
+                raise contact_problem(binding.drawn.sources[0], f'/layers/{index}',
+                                      'conductor cannot add an undeclared cross-layer contact')
+        for index, row in enumerate(rows):
+            if row['name'] in ('BTAP_N', 'BTAP_P'):
+                continue  # External operator declarations are retained, not executed.
+            if row['role'] in ('diffusion', 'interconnect', 'gate', 'body', 'contact', 'via', 'body_contact') and row['name'] not in _ROLES:
+                raise contact_problem(binding.drawn.sources[0], f'/layers/{index}',
+                                      'additional conductive/connector layer is outside the local subset')
+            if row['name'] not in _ROLES and any(field in row for field in ('electrical_connects', 'contact_predicate', 'enclosure_rule')):
+                raise contact_problem(binding.drawn.sources[0], f'/layers/{index}',
+                                      'undeclared local cross-layer contact')
+        rules = tuple(mapping(row) for row in sequence(binding.rules.payload['rules']))
+        matches = [(index, row) for index, row in enumerate(rules) if row.get('id') == 'T05.contact_enclosure']
+        if len(matches) != 1:
+            raise contact_problem(binding.rules.sources[0], '/rules', 'local T05 rule must resolve uniquely')
+        index, rule = matches[0]
+        unsupported = unsupported_enclosure_field(rule)
+        if unsupported is not None:
+            raise contact_problem(binding.rules.sources[0], f'/rules/{index}/{unsupported}',
+                                  'unsupported consumed local T05 enclosure semantics')
+        return
+
+    # Generic layauto-tech-owner/1 path
+    for op_name in ('same_layer_contact/1', 'cross_layer_contact/1'):
+        if op_name not in operators or op_name not in required:
+            raise contact_problem(binding.physical.sources[0], '/operators/' + op_name.replace('/', '~1'),
+                                  'unsupported or unavailable consumed contact operator')
+    roles = resolve_tech_roles(binding.drawn.payload, binding.physical.payload)
+    rows = tuple(mapping(row) for row in sequence(binding.drawn.payload['layers']))
+    rules_list = tuple(mapping(row) for row in sequence(binding.rules.payload['rules']))
+    rules_by_id = {str(row['id']): (idx, row) for idx, row in enumerate(rules_list)}
+    referenced_enclosure_rules: set[str] = set()
     for index, row in enumerate(rows):
-        if row['name'] in ('BTAP_N', 'BTAP_P'):
-            continue  # External operator declarations are retained, not executed.
-        if row['role'] in ('diffusion', 'interconnect', 'gate', 'body', 'contact', 'via', 'body_contact') and row['name'] not in _ROLES:
+        name = str(row['name'])
+        role = str(row['role'])
+        if role in ('contact', 'via'):
+            if row.get('purpose') != 'drawing':
+                raise contact_problem(binding.drawn.sources[0], f'/layers/{index}/purpose',
+                                      'local connector layer must have drawing purpose: ' + name)
+            if row.get('contact_predicate') != 'positive_area_overlap_with_exactly_one_effective_region_on_each_side':
+                raise contact_problem(binding.drawn.sources[0], f'/layers/{index}/contact_predicate',
+                                      'unsupported local connector predicate: ' + name)
+            if name not in roles.local_connector_pairs:
+                raise contact_problem(binding.drawn.sources[0], f'/layers/{index}/electrical_connects',
+                                      'local connector requires two declared conductor layers: ' + name)
+            enc_id = str(row.get('enclosure_rule', ''))
+            if not enc_id or enc_id not in rules_by_id:
+                raise contact_problem(binding.drawn.sources[0], f'/layers/{index}/enclosure_rule',
+                                      'local connector enclosure_rule not found in rules owner: ' + name)
+            referenced_enclosure_rules.add(enc_id)
+        elif role != 'body_contact' and any(field in row for field in ('electrical_connects', 'contact_predicate', 'enclosure_rule')):
             raise contact_problem(binding.drawn.sources[0], f'/layers/{index}',
-                                  'additional conductive/connector layer is outside the local subset')
-        if row['name'] not in _ROLES and any(field in row for field in ('electrical_connects', 'contact_predicate', 'enclosure_rule')):
-            raise contact_problem(binding.drawn.sources[0], f'/layers/{index}',
-                                  'undeclared local cross-layer contact')
-    rules = tuple(mapping(row) for row in sequence(binding.rules.payload['rules']))
-    matches = [(index, row) for index, row in enumerate(rules) if row.get('id') == 'T05.contact_enclosure']
-    if len(matches) != 1:
-        raise contact_problem(binding.rules.sources[0], '/rules', 'local T05 rule must resolve uniquely')
-    index, rule = matches[0]
-    unsupported = unsupported_enclosure_field(rule)
-    if unsupported is not None:
-        raise contact_problem(binding.rules.sources[0], f'/rules/{index}/{unsupported}',
-                              'unsupported consumed local T05 enclosure semantics')
+                                  'non-connector layer cannot declare cross-layer contact')
+    for enc_id in sorted(referenced_enclosure_rules):
+        idx, rule = rules_by_id[enc_id]
+        if rule_evaluator_family(str(rule.get('exact_evaluator_ref', ''))) != 'connector_enclosure':
+            raise contact_problem(binding.rules.sources[0], f'/rules/{idx}/exact_evaluator_ref',
+                                  'connector enclosure rule must use connector_enclosure evaluator')
+        params = mapping(rule['parameters'])
+        try:
+            margin_nm = exact_nm(params['enclosure_nm'])
+        except (KeyError, ValueError) as exc:
+            raise contact_problem(binding.rules.sources[0], f'/rules/{idx}/parameters/enclosure_nm',
+                                  'connector enclosure rule requires exact enclosure_nm') from exc
+        if margin_nm < 0 or rule.get('unit') != 'nm' or rule.get('relation_basis') != 'geometry_only' or rule.get('required') is not True:
+            raise contact_problem(binding.rules.sources[0], f'/rules/{idx}',
+                                  'unsupported consumed local enclosure rule semantics')
 
 
 def _require_effective(effective: EffectiveDraft) -> None:
@@ -160,15 +210,17 @@ def _binding(effective: EffectiveDraft, rules: EvidenceRecord) -> LocalContactBi
 
 
 def _nodes(effective: EffectiveDraft, binding: LocalContactBinding) -> tuple[ContactNode, ...]:
+    from layauto_v2.domain.tech_roles import resolve_tech_roles
+    roles = resolve_tech_roles(binding.drawn.payload, binding.physical.payload)
     nodes: list[ContactNode] = []
     reference = binding.ref
     for record in effective.base.layout.records:
-        if record.layer in ('BTAP_N', 'BTAP_P'):
+        if record.layer in roles.body_connector_pairs:
             raise contact_problem(record.source, '/local_body_contact',
-                                  'nonempty local BTAP requires a future body capability', 'UnsupportedLocalBodyContact')
-        if record.layer in ('OD', 'LI'):
+                                  'nonempty local body contact requires a future body capability', 'UnsupportedLocalBodyContact')
+        if record.layer in roles.diffusion_layers or record.layer in roles.cuts_by_target:
             regions = tuple(region for region in effective.for_record(record.id).regions if region.role != 'channel')
-        elif record.layer in ('POLY', 'M1', 'BODY_N', 'BODY_P'):
+        elif record.layer in roles.conductor_layers:
             regions = (ExactRegion(record.id, 'effective', (), record.unit_ref, effective.operators.ref, (record.rect,)),)
         else:
             continue
@@ -176,8 +228,19 @@ def _nodes(effective: EffectiveDraft, binding: LocalContactBinding) -> tuple[Con
     return tuple(sorted(nodes, key=lambda node: node.ref.sha256))
 
 
+def _connector_margin_ticks(effective: EffectiveDraft, binding: LocalContactBinding, connector_layer: str) -> Fraction:
+    from layauto_v2.domain.tech_roles import exact_nm
+    layer_rows = {str(mapping(r)['name']): mapping(r) for r in sequence(binding.drawn.payload['layers'])}
+    enc_id = str(layer_rows[connector_layer]['enclosure_rule'])
+    rules_by_id = {str(mapping(r)['id']): mapping(r) for r in sequence(binding.rules.payload['rules'])}
+    enclosure_nm = exact_nm(mapping(rules_by_id[enc_id]['parameters'])['enclosure_nm'])
+    return Fraction(enclosure_nm) / effective.base.layout.units.canonical_tick_nm
+
+
 def _edges(effective: EffectiveDraft, binding: LocalContactBinding, nodes: tuple[ContactNode, ...]
            ) -> tuple[tuple[ContactEdge, ...], tuple[EnclosureSide, ...]]:
+    from layauto_v2.domain.tech_roles import resolve_tech_roles
+    roles = resolve_tech_roles(binding.drawn.payload, binding.physical.payload)
     edges: list[ContactEdge] = []
     audits: list[EnclosureSide] = []
     reference = binding.ref
@@ -187,12 +250,13 @@ def _edges(effective: EffectiveDraft, binding: LocalContactBinding, nodes: tuple
             if node.layer == other.layer and same_layer_contact(node.region.rectangles, other.region.rectangles):
                 endpoints = tuple(sorted((node.ref, other.ref), key=lambda ref: ref.sha256))
                 edges.append(ContactEdge('same_layer', endpoints, reference))
-    margin = Fraction(1, effective.base.layout.units.canonical_tick_nm)
     for connector in sorted(effective.base.layout.records, key=lambda record: record.id.sha256):
-        if connector.layer not in CONNECTOR_PAIRS:
+        if connector.layer not in roles.local_connector_pairs:
             continue
+        pair = roles.connector_pair(connector.layer)
+        margin = _connector_margin_ticks(effective, binding, connector.layer)
         ends: list[LocalRef] = []
-        for side, layer in enumerate(cast(tuple[str, ...], CONNECTOR_PAIRS[connector.layer])):
+        for side, layer in enumerate(pair):
             candidates = tuple(node.ref for node in nodes if node.layer == layer
                                and any(piece.intersection(connector.rect) is not None for piece in node.region.rectangles))
             if len(candidates) != 1:
@@ -272,13 +336,35 @@ class LocalConnectivityDraft:
     @property
     def coverage(self) -> FrozenMap:
         required = sequence(self.binding.physical.payload['required_operator_refs'])
+        is_legacy = self.binding.drawn.payload.get('schema_version') == 'w004-tech-owner/2'
+        if is_legacy:
+            executed_rules: tuple[str, ...] = ('T05.contact_enclosure:local CONTACT,VIA0,GCONTACT sides only',)
+        else:
+            from layauto_v2.domain.tech_roles import resolve_tech_roles
+            roles = resolve_tech_roles(self.binding.drawn.payload, self.binding.physical.payload)
+            layer_rows = {str(mapping(r)['name']): mapping(r) for r in sequence(self.binding.drawn.payload['layers'])}
+            by_rule: dict[str, list[str]] = {}
+            for cname in sorted(roles.local_connector_pairs):
+                by_rule.setdefault(str(layer_rows[cname]['enclosure_rule']), []).append(cname)
+            executed_rules = tuple(f"{rid}:local {','.join(names)} sides only" for rid, names in sorted(by_rule.items()))
+        if is_legacy:
+            deferred: tuple[str, ...] = (
+                'external_body_and_BTAP', 'complete_T05_and_mandatory_rule_set',
+                'manufacturing_coordinates_and_region_occupancy', 'FIN_device_extraction',
+                'semantic_net_join_and_annotation', 'lifecycle', 'baseline_publication',
+                'no_change_terminal_and_Stage6',
+            )
+        else:
+            deferred = (
+                'external_body_context', 'complete_connector_enclosure_and_mandatory_rule_set',
+                'manufacturing_coordinates_and_region_occupancy', 'device_extraction',
+                'semantic_net_join_and_annotation', 'lifecycle', 'baseline_publication',
+                'no_change_terminal_and_Stage6',
+            )
         return FrozenMap({'scope': SCOPE, 'executed_contact_operators': tuple(CONSUMED_PHYSICAL),
-                          'executed_rules': ('T05.contact_enclosure:local CONTACT,VIA0,GCONTACT sides only',),
+                          'executed_rules': executed_rules,
                           'unconsumed_operator_refs': tuple(ref for ref in required if ref not in CONSUMED_PHYSICAL),
-                          'deferred': ('external_body_and_BTAP', 'complete_T05_and_mandatory_rule_set',
-                                       'manufacturing_coordinates_and_region_occupancy', 'FIN_device_extraction',
-                                       'semantic_net_join_and_annotation', 'lifecycle', 'baseline_publication',
-                                       'no_change_terminal_and_Stage6'),
+                          'deferred': deferred,
                           'node_count': len(self.nodes), 'edge_count': len(self.edges),
                           'connector_record_count': sum(edge.kind == 'connector' for edge in self.edges),
                           'enclosure_side_count': len(self.audits)})

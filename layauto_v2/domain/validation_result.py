@@ -12,8 +12,11 @@ from layauto_v2.domain.publication import ContentRef
 
 Status: TypeAlias = Literal['pass', 'fail', 'error', 'deferred', 'skipped']
 Coverage: TypeAlias = Literal['complete', 'degraded', 'none']
+CORE_LOCAL_CHECKS = ('geometry_readback', 'cdl_semantics', 'json_components', 'audit_readiness')
+RULE_CHECK_IDS = ('all_mandatory_toy_rules', 'all_mandatory_rules')
 LOCAL_CHECKS = ('geometry_readback', 'cdl_semantics', 'json_components', 'fixture_oracle',
                 'audit_readiness', 'all_mandatory_toy_rules')
+ALL_LOCAL_CHECKS = CORE_LOCAL_CHECKS + RULE_CHECK_IDS + ('fixture_oracle',)
 EXTERNAL_CHECKS = ('calibre_drc', 'calibre_lvs', 'production_downstream_open_syntax',
                    'virtuoso_dry_run', 'virtuoso_readback')
 
@@ -128,10 +131,14 @@ class ValidationResult:
                 or parts[-1] != 'manifest.json'):
             raise ValueError('manifest does not address this run and snapshot')
         ids = {row.check_id for row in self.checks}
-        if len(ids) != len(self.checks) or ids != set(LOCAL_CHECKS + EXTERNAL_CHECKS):
-            raise ValueError('check identities differ from the supported W003 policy')
+        rule_ids = ids & set(RULE_CHECK_IDS)
+        expected_base = set(CORE_LOCAL_CHECKS) | set(EXTERNAL_CHECKS)
+        if (len(ids) != len(self.checks) or len(rule_ids) != 1
+                or not expected_base <= ids
+                or not (ids - expected_base - rule_ids) <= {'fixture_oracle'}):
+            raise ValueError('check identities differ from the supported validation policy')
         for row in self.checks:
-            if row.check_id in LOCAL_CHECKS:
+            if row.check_id in ALL_LOCAL_CHECKS:
                 if row.execution_status not in ('pass', 'fail', 'error'):
                     raise ValueError('required local check lacks an execution outcome')
                 if row.execution_status == 'pass' and (row.coverage, row.finding_severity, row.policy_disposition) != (

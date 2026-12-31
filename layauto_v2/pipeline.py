@@ -484,10 +484,17 @@ def export_core_artifacts(repository: PublicationRepository, run_id: str,
     try:
         if record.rule_ref is None:
             raise ExportError('InvalidExportFact', closed.record_ref.id + '/rule_ref', 'missing rule audit')
+        from layauto_v2.domain.tech_roles import rule_evaluator_family
         audit = read_closed_ref(repository, record.rule_ref, RuleAudit)
-        lifecycle = [row for row in audit.checks if row.get('id') == LIFECYCLE]
+        lifecycle = [
+            row for row in audit.checks
+            if row.get('id') == LIFECYCLE or (
+                isinstance((decl := row.get('declaration')), FrozenMap)
+                and rule_evaluator_family(str(decl.get('exact_evaluator_ref', ''))) == 'no_change_lifecycle'
+            )
+        ]
         if audit.binding != record.binding or len(lifecycle) != 1:
-            raise ExportError('InvalidExportFact', record.rule_ref.id + '/T09.lifecycle', 'missing bound lifecycle check')
+            raise ExportError('InvalidExportFact', record.rule_ref.id + '/lifecycle', 'missing bound lifecycle check')
 
         return export_snapshot(closed.site_parent, export_attempt_id, closed.snapshot, record,
                                closed.closure_ref, closed.record_ref, closed.inputs, lifecycle[0])

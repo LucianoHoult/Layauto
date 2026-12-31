@@ -67,7 +67,11 @@ def _region_record(response: Response, polygon: Polygon, record_id: str, ordinal
                    request: FrozenMap, request_index: int, request_source: SourceFile,
                    dialect_source: SourceFile, geometry: FrozenMap,
                    derived_source: SourceFile, registry_entry: FrozenMap, registry_index: int,
-                   joined: FrozenMap, capability: str) -> FrozenMap:
+                   joined: FrozenMap, capability: str, *,
+                   axis_order: tuple[str, str] = ('y', 'x'),
+                   metres_per_unit: Fraction = Fraction(1, 1_000_000),
+                   raw_unit: str = 'micrometres/precision',
+                   is_legacy: bool = True) -> FrozenMap:
     text = response.text
     layer_source = text.location(polygon.layer_line)
     registry_source = _owner(derived_source, f'/derived_registry/{registry_index}', registry_entry)
@@ -78,6 +82,15 @@ def _region_record(response: Response, polygon: Polygon, record_id: str, ordinal
                            for token in (0, 1))
     conversion_sources = (precision_source, *vertex_sources, geometry_source)
     xs, ys = [p[0] for p in polygon.vertices], [p[1] for p in polygon.vertices]
+    if is_legacy:
+        vertices_derivation = 'raw(y,x) * 1000 / precision nm; preserve vertex order'
+        unit_derivation = 'dialect micrometres/precision converted to nm'
+    else:
+        scale_nm = metres_per_unit * 1_000_000_000
+        scale_str = str(scale_nm.numerator) if scale_nm.denominator == 1 else str(scale_nm)
+        axes_str = f'{axis_order[0]},{axis_order[1]}'
+        vertices_derivation = f'raw({axes_str}) * {scale_str} / precision nm; preserve vertex order'
+        unit_derivation = f'dialect {raw_unit} converted to nm'
     values: dict[str, object] = {
         'record_id': record_id,
         'derived_layer': polygon.layer,
@@ -96,9 +109,9 @@ def _region_record(response: Response, polygon: Polygon, record_id: str, ordinal
         'derived_layer': _derived('verbatim', layer_source, registry_source),
         'geometry_kind': _derived('prove four distinct axis-aligned rectangle corners', *vertex_sources, registry_source),
         'quality': _derived('lossless rectangle proof + selected dialect/derived registry, not raw token', *vertex_sources, registry_source),
-        'vertices_nm': _derived('raw(y,x) * 1000 / precision nm; preserve vertex order', *conversion_sources),
+        'vertices_nm': _derived(vertices_derivation, *conversion_sources),
         'bbox_nm': _derived('extrema of proven exact vertices', *conversion_sources),
-        'unit': _derived('dialect micrometres/precision converted to nm', precision_source, geometry_source),
+        'unit': _derived(unit_derivation, precision_source, geometry_source),
         'precision': _derived('positive exact geometry precision', precision_source, geometry_source),
         'metadata_opaque': _derived('verbatim unknown metadata semantics', *(text.location(i) for i in response.metadata_lines)),
         'section_header_opaque': _derived('verbatim; count meanings unverified', text.location(polygon.section_line)),
@@ -114,12 +127,12 @@ def _region_record(response: Response, polygon: Polygon, record_id: str, ordinal
     return freeze_map(values)
 
 
-def _cache(header: FrozenMap, capability: str, records: tuple[FrozenMap, ...],
+def _cache(header: FrozenMap, dialect_id: str, capability: str, records: tuple[FrozenMap, ...],
            sources: tuple[SourceFile, ...]) -> FrozenMap:
     by_uri = {source.uri: source for source in sources}
     return freeze_map({
-        'schema_version': 'w004-query-normalized/2', 'header_id': header['header_id'],
-        'dialect': DIALECT, 'capability': capability,
+        'schema_version': header['parser_contract_version'], 'header_id': header['header_id'],
+        'dialect': dialect_id, 'capability': capability,
         'raw_refs': tuple({'path': uri, 'sha256': by_uri[uri].sha256} for uri in sorted(by_uri)),
         'records': records,
     })
@@ -142,27 +155,44 @@ def parse_query(raw: tuple[SourceFile, ...], header: FrozenMap, requests: Source
     ``_format_metadata`` preserves summary and opaque information absent from the
     older cache schema. Root acquisition retains the complete SourceFiles.
     """
-    limits = mapping(mapping(tech['formats'])['limits'])
+    from layauto_v2.domain.profile_dialects import (
+        SUPPORTED_NORMALIZED_QUERY_SCHEMAS, resolve_query_dialect,
+    )
+    formats = mapping(tech['formats'])
+    allow_extended = formats.get('schema_version') == 'layauto-tech-owner/1'
+    limits = mapping(formats['limits'])
     max_bytes, max_depth = integer(limits['max_bytes_per_text_file']), integer(limits['max_json_depth'])
     max_records = integer(limits['max_records'])
-    request_doc = load_document(requests, max_bytes=max_bytes, max_depth=max_depth)
-    dialect_doc = load_document(dialect, max_bytes=max_bytes, max_depth=max_depth)
-    derived_doc = load_document(derived_source, max_bytes=max_bytes, max_depth=max_depth)
+    request_doc = load_document(requests, max_bytes=max_bytes, max_depth=max_depth, allow_extended_ceiling=allow_extended)
+    dialect_doc = load_document(dialect, max_bytes=max_bytes, max_depth=max_depth, allow_extended_ceiling=allow_extended)
+    derived_doc = load_document(derived_source, max_bytes=max_bytes, max_depth=max_depth, allow_extended_ceiling=allow_extended)
     if canonical_bytes(derived_doc) != canonical_bytes(tech['derived']):
         raise InputError('binding', 'RegistrySourceMismatch', 'derived profile differs from its actual bytes', derived_source.ref())
-    if dialect_doc['id'] != DIALECT or header['query_dialect_version'] != DIALECT:
+    try:
+        spec = resolve_query_dialect(dialect_doc)
+    except (ValueError, KeyError) as exc:
+        raise InputError('unsupported', 'UnsupportedQueryDialect', 'unsupported query dialect', dialect.ref(field='/id')) from exc
+    if spec.is_legacy and spec.id != DIALECT:
         raise InputError('unsupported', 'UnsupportedQueryDialect', 'unsupported query dialect', dialect.ref(field='/id'))
-    if header['parser_contract_version'] != 'w004-query-normalized/2':
+    if header['query_dialect_version'] != spec.id:
+        raise InputError('unsupported', 'UnsupportedQueryDialect', 'unsupported query dialect', dialect.ref(field='/id'))
+    if header['parser_contract_version'] not in SUPPORTED_NORMALIZED_QUERY_SCHEMAS:
+        raise InputError('unsupported', 'UnsupportedParserContract', 'unsupported normalized query contract', dialect.ref())
+    if spec.is_legacy and header['parser_contract_version'] != 'w004-query-normalized/2':
         raise InputError('unsupported', 'UnsupportedParserContract', 'unsupported normalized query contract', dialect.ref())
     geometry = mapping(dialect_doc['geometry'])
-    precision = integer(geometry['precision'])
-    tick_nm = rational(geometry['raw_tick_nm'])
+    precision = spec.precision
+    tick_nm = spec.raw_tick_nm
     query_unit = mapping(header['query_unit'])
-    if precision <= 0 or geometry['raw_axis_order'] != ('y', 'x') or geometry['raw_unit'] != 'micrometres / precision' or tick_nm != Fraction(1000, precision):
+    expected_tick = spec.metres_per_unit * 1_000_000_000 / precision
+    if (precision <= 0 or set(spec.raw_axis_order) != {'x', 'y'}
+            or (spec.is_legacy and (spec.raw_axis_order != ('y', 'x') or spec.raw_unit != 'micrometres / precision'))
+            or tick_nm != expected_tick):
         raise InputError('binding', 'QueryUnitDeclarationConflict', 'dialect exact unit/axis/precision conflict', dialect.ref(field='/geometry'))
-    if (query_unit['geometry_precision'] != precision or query_unit['axis_order'] != ('y', 'x')
-            or query_unit['name'] != 'micrometres/precision'
-            or rational(query_unit['metres_per_unit']) != Fraction(1, 1_000_000)):
+    if (query_unit['geometry_precision'] != precision
+            or tuple(string(a) for a in sequence(query_unit['axis_order'])) != spec.raw_axis_order
+            or (spec.is_legacy and query_unit['name'] != 'micrometres/precision')
+            or rational(query_unit['metres_per_unit']) != spec.metres_per_unit):
         raise InputError('binding', 'UnitBindingMismatch', 'query header and dialect units disagree', dialect.ref(field='/geometry'))
     if not raw:
         raise InputError('read', 'MissingRaw', 'raw query inputs are required', requests.ref())
@@ -180,19 +210,19 @@ def parse_query(raw: tuple[SourceFile, ...], header: FrozenMap, requests: Source
         source = files[uri]
         if source.sha256 != entry['sha256']:
             raise InputError('binding', 'RawHashMismatch', 'raw bytes disagree with declared SHA-256', source.ref())
-        groups[cap].append(Text.read(source, max_bytes))
+        groups[cap].append(Text.read(source, max_bytes, spec))
     if set(declarations) != set(files):
         raise InputError('binding', 'RawListMismatch', 'unlisted raw source supplied', requests.ref())
     if len(groups['instance_xref']) != 1 or len(groups['net_xref']) != 2:
         raise InputError('binding', 'RawListMismatch', 'requires one instance xref and two net association captures', requests.ref())
-    instance = parse_xref(groups['instance_xref'][0], 'instance', max_records)
+    instance = parse_xref(groups['instance_xref'][0], 'instance', max_records, spec)
     net_group = groups['net_xref']
-    net_xref_candidates = [text for text in net_group if text.lines[0].startswith('# SVDB:')]
+    net_xref_candidates = [text for text in net_group if text.lines[0].startswith(spec.xref_header_prefix)]
     if len(net_xref_candidates) != 1:
         net_group[0].fail('RawListMismatch', 'cannot uniquely select nXref capture')
     net_text = net_xref_candidates[0]
-    net = parse_xref(net_text, 'net', max_records)
-    names = parse_net_names(next(text for text in net_group if text is not net_text), max_records)
+    net = parse_xref(net_text, 'net', max_records, spec)
+    names = parse_net_names(next(text for text in net_group if text is not net_text), max_records, spec)
     top = mapping(header['top_identities'])
     for xref in (instance, net):
         if xref.layout_top != top['layout'] or xref.source_top != top['source']:
@@ -209,7 +239,7 @@ def parse_query(raw: tuple[SourceFile, ...], header: FrozenMap, requests: Source
         name = string(entry['id'])
         if name in registry:
             raise InputError('config', 'DuplicateDerivedLayer', 'ambiguous derived registry ID', derived_source.ref(field=f'/derived_registry/{index}'))
-        if entry['quality'] != 'exact' or entry['accepted_geometry_kinds'] != ('rectangle',) or entry['source'] != DIALECT:
+        if entry['quality'] != 'exact' or entry['accepted_geometry_kinds'] != ('rectangle',) or entry['source'] != spec.id:
             raise InputError('binding', 'QueryQualityDeclarationConflict', 'unsupported derived geometry/quality declaration', derived_source.ref(field=f'/derived_registry/{index}'))
         registry[name] = index, entry
     region_records: dict[str, list[FrozenMap]] = {'device_regions': [], 'net_regions': []}
@@ -226,14 +256,14 @@ def parse_query(raw: tuple[SourceFile, ...], header: FrozenMap, requests: Source
         if capability not in region_records or uri in seen_paths or declarations.get(uri) != capability:
             raise InputError('binding', 'RequestBindingMismatch', 'request does not uniquely bind a matching raw capture', requests.ref(field=f'/requests/{request_index}/path'))
         seen_paths.add(uri)
-        expected_command = 'DEVICE INFO' if capability == 'device_regions' else 'NET SHAPES'
+        expected_command = spec.request_device_intent if capability == 'device_regions' else spec.request_net_intent
         if request['command_intent'] != expected_command:
             raise InputError('binding', 'RequestBindingMismatch', 'command intent disagrees with capability', requests.ref(field=f'/requests/{request_index}/command_intent'))
         identities = instance_by_id if capability == 'device_regions' else nets_by_id
         if identity not in identities:
             raise InputError('binding', 'QueryObjectMismatch', 'request object absent from associated xref', requests.ref(field=f'/requests/{request_index}/object'))
         text = next(text for text in groups[capability] if text.source.uri == uri)
-        response = parse_response(text, capability, precision, tick_nm, max_records)
+        response = parse_response(text, capability, precision, tick_nm, max_records, spec)
         ids = tuple(string(value) for value in sequence(request['record_ids']))
         if len(ids) != len(response.polygons):
             text.fail('ResponseShapeCountMismatch', 'request record count differs from consumed polygons')
@@ -249,7 +279,9 @@ def parse_query(raw: tuple[SourceFile, ...], header: FrozenMap, requests: Source
                 text.fail('DerivedCapabilityMismatch', 'derived layer cannot carry requested identity kind', polygon.layer_line, 'binding')
             region_records[capability].append(_region_record(
                 response, polygon, ids[ordinal], ordinal, request, request_index, requests,
-                dialect, geometry, derived_source, entry, registry_index, identities[identity], capability))
+                dialect, geometry, derived_source, entry, registry_index, identities[identity], capability,
+                axis_order=spec.raw_axis_order, metres_per_unit=spec.metres_per_unit,
+                raw_unit=spec.raw_unit, is_legacy=spec.is_legacy))
         opaque.append(freeze_map({'source': {'path': uri, 'sha256': text.source.sha256},
                                   'count_header': text.location(2), 'timestamp': response.timestamp}))
     region_paths = {uri for uri, capability in declarations.items() if capability in region_records}
@@ -258,12 +290,12 @@ def parse_query(raw: tuple[SourceFile, ...], header: FrozenMap, requests: Source
     if any(len(records) > max_records for records in region_records.values()):
         raise InputError('parse', 'RecordLimit', 'capability exceeds profile record limit', requests.ref())
     result: dict[str, object] = {
-        'instance_xref': _cache(header, 'instance_xref', instance_records, (instance.text.source,)),
-        'net_xref': _cache(header, 'net_xref', net_records, (net.text.source, names.text.source)),
+        'instance_xref': _cache(header, spec.id, 'instance_xref', instance_records, (instance.text.source,)),
+        'net_xref': _cache(header, spec.id, 'net_xref', net_records, (net.text.source, names.text.source)),
     }
     for capability, records in region_records.items():
         association_sources = (instance.text.source,) if capability == 'device_regions' else (net.text.source, names.text.source)
-        result[capability] = _cache(header, capability, tuple(records),
+        result[capability] = _cache(header, spec.id, capability, tuple(records),
                                     (*association_sources, *(text.source for text in groups[capability])))
     result['_format_metadata'] = {
         'instance_xref': _xref_metadata(instance), 'net_xref': _xref_metadata(net),

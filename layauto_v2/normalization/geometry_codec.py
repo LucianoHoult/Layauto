@@ -45,7 +45,11 @@ _EXTERNAL = (SourceRef, EvidenceRecord, EvidenceIssue)
 def _pack(value: object) -> Value:
     spec = _SPEC.get(type(value).__name__)
     if spec is not None and type(value) is spec[0]:
-        return FrozenMap({'record': type(value).__name__, 'fields': {field: _pack(getattr(value, field)) for field in spec[1]}})
+        packed = {field: _pack(getattr(value, field)) for field in spec[1]}
+        if type(value) is LayoutDraft and (value.passthrough_records or value.stream_version != 600):
+            packed['passthrough_records'] = _pack(value.passthrough_records)
+            packed['stream_version'] = _pack(value.stream_version)
+        return FrozenMap({'record': type(value).__name__, 'fields': packed})
     if type(value) is NormalizationInput:
         return FrozenMap({'semantic_input': semantic_codec.encode_record(value)})
     if isinstance(value, _EXTERNAL) and type(value) in _EXTERNAL:
@@ -96,11 +100,13 @@ def _unpack(value: Value) -> object:
         raise ValueError('unknown geometry wire record')
     constructor, fields = spec
     payload = value['fields']
-    if set(payload) != set(fields):
+    allowed_extra = {'passthrough_records', 'stream_version'} if value['record'] == 'LayoutDraft' else set()
+    actual_keys = set(payload)
+    if not (actual_keys == set(fields) or (allowed_extra and actual_keys == set(fields) | allowed_extra)):
         raise ValueError('unknown/missing geometry wire fields')
     # Constructors reject malformed fields explicitly. Algorithm/capture
     # reconstruction failures must keep their identity through the whole chain.
-    decoded = {field: _unpack(payload[field]) for field in fields}
+    decoded = {field: _unpack(payload[field]) for field in actual_keys}
     result = constructor(**decoded)
     if _pack(result) != value:
         raise ValueError('noncanonical geometry wire record')

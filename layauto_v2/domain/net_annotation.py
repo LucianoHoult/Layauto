@@ -302,16 +302,26 @@ def _seed_operands(row: FrozenMap, identity: FrozenMap) -> None:
     if registry.get('id') != row['derived_layer'] or registry.get('quality') != row['quality']:
         raise ValueError('net seed registry source differs from record')
     actual = tuple(mapping(point) for point in sequence(row['vertices_nm']))
+    geom_meta = mapping(geometry['lexeme']) if isinstance(geometry.get('lexeme'), FrozenMap) else FrozenMap({})
+    axis_order = tuple(str(a) for a in sequence(geom_meta.get('raw_axis_order', ('y', 'x'))))
+    if set(axis_order) != {'x', 'y'} or len(axis_order) != 2:
+        raise ValueError('unsupported raw_axis_order in net seed geometry operand')
+    scale_nm_per_unit = (rational(geom_meta['metres_per_unit']) * 1_000_000_000
+                         if 'metres_per_unit' in geom_meta else Fraction(1000))
     for i in range(4):
-        y, x = coords[i * 2:i * 2 + 2]
+        first_tok, second_tok = coords[i * 2:i * 2 + 2]
+        if axis_order == ('x', 'y'):
+            x, y, x_idx, y_idx = first_tok, second_tok, 0, 1
+        else:
+            y, x, x_idx, y_idx = first_tok, second_tok, 1, 0
         xy: list[Fraction] = []
-        for coordinate, token in ((x, 1), (y, 0)):
+        for coordinate, token in ((x, x_idx), (y, y_idx)):
             lexeme = coordinate['lexeme']
             if (type(lexeme) is not str or re.fullmatch(r'(?:0|-?[1-9][0-9]*)', lexeme) is None
                     or coordinate.get('token_0based') != token
                     or tuple(coordinate.get(k) for k in ('path', 'sha256')) != tuple(layers[0].get(k) for k in ('path', 'sha256'))):
-                raise ValueError('net seed coordinate operand is not exact raw (y,x)')
-            xy.append(Fraction(lexeme) * 1000 / cast(int, row['precision']))
+                raise ValueError('net seed coordinate operand is not exact raw coordinate')
+            xy.append(Fraction(lexeme) * scale_nm_per_unit / cast(int, row['precision']))
         if x.get('line_1based') != y.get('line_1based') or tuple(xy) != tuple(rational(actual[i][axis]) for axis in ('x', 'y')):
             raise ValueError('net seed vertices differ from raw coordinate operands')
 
@@ -381,7 +391,7 @@ class AnnotationBinding(_Record):
     geometry_ref: GeometryRef
     unit_ref: GeometryRef
     partition_ref: GeometryRef
-    tick_nm: int
+    tick_nm: int | Fraction
     top: str
     source_cell: CellId
     source_digest: str
@@ -470,7 +480,7 @@ class TargetEvidence(_Record):
     component_ref: LocalRef
     drawn_rectangle: RationalRect
     source: SourceRef
-    tick_nm: int
+    tick_nm: int | Fraction
     schema_version: str = VERSION
 
     def __post_init__(self) -> None:
@@ -478,7 +488,7 @@ class TargetEvidence(_Record):
         if type(self.target_id) is not AnnotationTargetId or type(self.node) is not ContactNode or type(self.drawn_rectangle) is not RationalRect or type(self.source) is not SourceRef:
             raise ValueError('annotation target requires exact node and source evidence')
         ref(self.component_ref, LocalRef, 'component')
-        if type(self.tick_nm) is not int or self.tick_nm <= 0:
+        if type(self.tick_nm) not in (int, Fraction) or self.tick_nm <= 0:
             raise ValueError('annotation target requires exact DBU')
         if (self.target_id.layer != self.node.layer or self.target_id.record_id != self.node.region.owner_id
                 or self.target_id.region_ref != self.node.region.ref):
@@ -783,14 +793,32 @@ def policy_for_operands(derived: EvidenceRecord, drawn_owner: EvidenceRecord, ev
         reason = 'ambiguous_layer_mapping'
     elif ('net_id' not in sequence(declaration.get('carries', ()))
             or declaration.get('accepted_geometry_kinds') != ('rectangle',)
-            or declaration.get('quality') != 'exact' or declaration.get('annotation_match_tolerance_nm') != 0
-            or type(declaration.get('annotation_match_tolerance_nm')) is not int
+            or declaration.get('quality') != 'exact'
+            or not (
+                (type(declaration.get('annotation_match_tolerance_nm')) is int
+                 and declaration.get('annotation_match_tolerance_nm') == 0)
+                or (isinstance(declaration.get('annotation_match_tolerance_nm'), FrozenMap)
+                    and rational(declaration.get('annotation_match_tolerance_nm')) == 0)
+            )
             or declaration.get('conflict_policy') != 'reject_ambiguous'):
         reason = 'unsupported_quality_or_tolerance'
-    elif ((layer == 'LI' and declaration.get('trim_operator') != 'cut_effective_intersection')
-            or (layer in ('POLY', 'M1') and declaration.get('trim_operator') != 'identity')
-            or layer not in ('LI', 'POLY', 'M1')):
-        reason = 'unsupported_target_or_trim'
+    else:
+        from .tech_roles import resolve_tech_roles
+        try:
+            roles = resolve_tech_roles(drawn_owner.payload)
+        except ValueError:
+            reason = 'unsupported_target_or_trim'
+        else:
+            layer_name = str(layer)
+            trim = declaration.get('trim_operator')
+            if layer_name in roles.cuts_by_target:
+                if trim != 'cut_effective_intersection':
+                    reason = 'unsupported_target_or_trim'
+            elif layer_name in (roles.interconnect_layers | roles.gate_layers):
+                if trim != 'identity':
+                    reason = 'unsupported_target_or_trim'
+            else:
+                reason = 'unsupported_target_or_trim'
     return FrozenMap({'declaration': declaration, 'registry_index': index, 'target_layer': layer,
                       'trim_operator': declaration.get('trim_operator'), 'supported': not reason, 'reason': reason})
 
@@ -801,7 +829,7 @@ def validate_binding_operands(self: AnnotationBinding | AnalysisAnnotationBindin
     ref(self.geometry_ref, GeometryRef, 'layout')
     ref(self.unit_ref, GeometryRef, 'unit')
     ref(self.partition_ref, GeometryRef, 'base_partition')
-    if type(self.tick_nm) is not int or self.tick_nm <= 0:
+    if type(self.tick_nm) not in (int, Fraction) or self.tick_nm <= 0:
         raise ValueError('annotation binding requires positive exact DBU')
     text(self.top)
     if type(self.source_cell) is not CellId:

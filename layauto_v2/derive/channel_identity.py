@@ -93,6 +93,7 @@ def _require(local: LocalConnectivityDraft, source: SemanticCircuitDraft,
 
 def _owners(local: LocalConnectivityDraft, source: SemanticCircuitDraft,
             seeds: tuple[ChannelSeed, ...], derived: EvidenceRecord) -> None:
+    from layauto_v2.domain.tech_roles import exact_nm, resolve_tech_roles
     physical = local.binding.physical
     drawn = local.binding.drawn
     for owner, kind in ((physical, 'physical'), (drawn, 'drawn'), (derived, 'derived')):
@@ -106,28 +107,47 @@ def _owners(local: LocalConnectivityDraft, source: SemanticCircuitDraft,
             # must not acquire this handled input error as its implicit context.
             raise problem(owner.sources[0], schema_error.path or '/',
                           'invalid channel policy owner: ' + str(schema_error)) from schema_error
+    is_legacy = drawn.payload.get('schema_version') == 'w004-tech-owner/2'
     profile = mapping(physical.payload['fin_count_profile'])
-    for key, expected in CONSUMED_PROFILE.items():
-        if profile.get(key) != expected:
-            raise problem(physical.sources[0], '/fin_count_profile/' + key, 'unsupported consumed FIN counting semantics')
     extraction = mapping(physical.payload['device_extraction_contract'])
-    for key, expected in (('id', 'toy_device_terminal_context/2'), ('cardinality', 'one_to_one'),
-                          ('device_reduction', 'forbidden'), ('mapping_missing_or_ambiguous', 'typed_fail'),
-                          ('sd_policy', 'left connected component of OD minus channel is S, right is D; ordered terminals, swap unsupported')):
-        if extraction.get(key) != expected:
-            raise problem(physical.sources[0], '/device_extraction_contract/' + key, 'unsupported device-channel grouping')
     rows = tuple(mapping(row) for row in sequence(drawn.payload['layers']))
-    fins = tuple((index, row) for index, row in enumerate(rows) if row.get('name') == 'FIN')
-    if len(fins) != 1:
-        raise problem(drawn.sources[0], '/layers', 'FIN layer must resolve uniquely')
-    index, fin = fins[0]
-    for key, expected in (('role', 'fin'), ('purpose', 'drawing')):
-        if fin.get(key) != expected:
-            raise problem(drawn.sources[0], f'/layers/{index}/{key}', 'unsupported FIN layer semantics')
-    for index, row in enumerate(rows):
-        if row.get('role') == 'fin' and row.get('name') != 'FIN':
-            raise problem(drawn.sources[0], f'/layers/{index}/role',
-                          'additional FIN layer is outside the identity-FIN profile subset')
+    roles = resolve_tech_roles(drawn.payload, physical.payload)
+    if is_legacy:
+        for key, expected in CONSUMED_PROFILE.items():
+            if profile.get(key) != expected:
+                raise problem(physical.sources[0], '/fin_count_profile/' + key, 'unsupported consumed FIN counting semantics')
+        for key, expected in (('id', 'toy_device_terminal_context/2'), ('cardinality', 'one_to_one'),
+                              ('device_reduction', 'forbidden'), ('mapping_missing_or_ambiguous', 'typed_fail'),
+                              ('sd_policy', 'left connected component of OD minus channel is S, right is D; ordered terminals, swap unsupported')):
+            if extraction.get(key) != expected:
+                raise problem(physical.sources[0], '/device_extraction_contract/' + key, 'unsupported device-channel grouping')
+        fins = tuple((index, row) for index, row in enumerate(rows) if row.get('name') == 'FIN')
+        if len(fins) != 1:
+            raise problem(drawn.sources[0], '/layers', 'FIN layer must resolve uniquely')
+        index, fin = fins[0]
+        for key, expected in (('role', 'fin'), ('purpose', 'drawing')):
+            if fin.get(key) != expected:
+                raise problem(drawn.sources[0], f'/layers/{index}/{key}', 'unsupported FIN layer semantics')
+        for index, row in enumerate(rows):
+            if row.get('role') == 'fin' and row.get('name') != 'FIN':
+                raise problem(drawn.sources[0], f'/layers/{index}/role',
+                              'additional FIN layer is outside the identity-FIN profile subset')
+    else:
+        if profile.get('id') not in ('toy_fin_crossing/1', 'static_fin_crossing/1'):
+            raise problem(physical.sources[0], '/fin_count_profile/id', 'unsupported consumed FIN counting semantics')
+        for key, expected in (('fin_representation', 'explicit_static_fin_plus_active_window'),
+                              ('finger_count_required', 1), ('multiplicity_required', 1)):
+            if profile.get(key) != expected:
+                raise problem(physical.sources[0], '/fin_count_profile/' + key, 'unsupported consumed FIN counting semantics')
+        if extraction.get('id') not in ('toy_device_terminal_context/2', 'device_terminal_context/1'):
+            raise problem(physical.sources[0], '/device_extraction_contract/id', 'unsupported device-channel grouping')
+        for key, expected in (('cardinality', 'one_to_one'), ('device_reduction', 'forbidden'),
+                              ('mapping_missing_or_ambiguous', 'typed_fail')):
+            if extraction.get(key) != expected:
+                raise problem(physical.sources[0], '/device_extraction_contract/' + key, 'unsupported device-channel grouping')
+        fins = tuple((index, row) for index, row in enumerate(rows) if row.get('role') == 'fin')
+        if len(fins) != 1 or fins[0][1].get('purpose') != 'drawing':
+            raise problem(drawn.sources[0], '/layers', 'fin layer must resolve uniquely with drawing purpose')
     registry = tuple(mapping(row) for row in sequence(derived.payload['derived_registry']))
     for seed in seeds:
         matches = tuple((index, row) for index, row in enumerate(registry) if row.get('id') == seed.record['derived_layer'])
@@ -140,11 +160,22 @@ def _owners(local: LocalConnectivityDraft, source: SemanticCircuitDraft,
                 or (owner_location.uri, owner_location.sha256, owner_location.field)
                 != (derived.sources[0].uri, derived.sources[0].sha256, f'/derived_registry/{index}')):
             raise ValueError('seed derived operand contradicts its retained owner/source role')
-        for key, expected in CONSUMED_DERIVED.items():
-            if declaration.get(key) != expected:
-                raise problem(derived.sources[0], f'/derived_registry/{index}/{key}', 'unsupported consumed seed localization policy')
+        if is_legacy:
+            for key, expected in CONSUMED_DERIVED.items():
+                if declaration.get(key) != expected:
+                    raise problem(derived.sources[0], f'/derived_registry/{index}/{key}', 'unsupported consumed seed localization policy')
+        else:
+            if declaration.get('target_layer') not in roles.gate_layers:
+                raise problem(derived.sources[0], f'/derived_registry/{index}/target_layer', 'device seed target_layer must be a declared gate layer')
+            for key, expected in (('carries', ('device_id',)), ('accepted_geometry_kinds', ('rectangle',)),
+                                  ('quality', 'exact'), ('trim_operator', 'recognized_channel_intersection'),
+                                  ('conflict_policy', 'reject_ambiguous')):
+                if declaration.get(key) != expected:
+                    raise problem(derived.sources[0], f'/derived_registry/{index}/{key}', 'unsupported consumed seed localization policy')
+            if exact_nm(declaration['annotation_match_tolerance_nm']) != 0:
+                raise problem(derived.sources[0], f'/derived_registry/{index}/annotation_match_tolerance_nm', 'only exact zero tolerance is supported')
         if seed.identity_provenance['sd_swap'] is not False:
-            raise problem(derived.sources[0], f'/derived_registry/{index}', 'ordered toy terminals do not support query S/D swap')
+            raise problem(derived.sources[0], f'/derived_registry/{index}', 'ordered terminals do not support query S/D swap')
     selected = next(cell for cell in source.cells if cell.id == source.selected_cell)
     models = mapping(physical.payload['models'])
     for device in selected.devices:
@@ -164,27 +195,58 @@ def _owners(local: LocalConnectivityDraft, source: SemanticCircuitDraft,
                 raise problem(parameter.source, '/source_admission/' + axis, 'single-finger one-to-one source requires NF=M=1')
 
 
+def _consumed_profile_and_derived(local: LocalConnectivityDraft, derived: EvidenceRecord) -> tuple[FrozenMap, FrozenMap]:
+    if local.binding.drawn.payload.get('schema_version') == 'w004-tech-owner/2':
+        return CONSUMED_PROFILE, CONSUMED_DERIVED
+    from layauto_v2.domain.tech_roles import resolve_tech_roles
+    roles = resolve_tech_roles(local.binding.drawn.payload, local.binding.physical.payload)
+    profile = mapping(local.binding.physical.payload['fin_count_profile'])
+    reg_entries = tuple(
+        mapping(row) for row in sequence(derived.payload['derived_registry'])
+        if mapping(row).get('target_layer') in roles.gate_layers and mapping(row).get('carries') == ('device_id',)
+    )
+    consumed_derived = FrozenMap({
+        'gate_layers': tuple(sorted(roles.gate_layers)),
+        'registry_ids': tuple(str(r['id']) for r in reg_entries),
+        'carries': ('device_id',),
+        'trim_operator': 'recognized_channel_intersection',
+        'conflict_policy': 'reject_ambiguous',
+    })
+    return profile, consumed_derived
+
+
 def _binding(local: LocalConnectivityDraft, source: SemanticCircuitDraft,
              seeds: tuple[ChannelSeed, ...], derived: EvidenceRecord) -> ChannelRef:
+    consumed_profile, consumed_derived = _consumed_profile_and_derived(local, derived)
     return ChannelRef('binding', digest({'schema': VERSION, 'scope': SCOPE,
         'local_ref': local.ref.to_value(), 'source_semantics': semantic_value(source),
         'selected_source_cell': identity_value(source.selected_cell),
         'source_evidence': evidence_value(source.preservation),
         'seeds': tuple(seed.to_value() for seed in seeds), 'derived': evidence_value(derived),
         'unit_ref': local.effective.base.layout.units.ref.to_value(),
-        'consumed_profile': CONSUMED_PROFILE, 'consumed_derived': CONSUMED_DERIVED}))
+        'consumed_profile': consumed_profile, 'consumed_derived': consumed_derived}))
 
 
 def _topology(local: LocalConnectivityDraft, channels: tuple[ExactRegion, ...],
               binding_ref: ChannelRef) -> tuple[ChannelTopology, ...]:
+    from layauto_v2.domain.tech_roles import resolve_tech_roles
+    roles = resolve_tech_roles(local.binding.drawn.payload, local.binding.physical.payload)
+    gate_layers = frozenset(roles.gate_layers)
     nodes = {node.region.ref: node.ref for node in local.nodes}
     components = {member: component.ref for component in local.components for member in component.members}
     result = []
     for channel in channels:
         terminal = local.effective.for_record(channel.owner_id)
         source_node, drain_node = nodes[terminal.regions[1].ref], nodes[terminal.regions[2].ref]
-        gates = tuple(sorted((node.ref for node in local.nodes if node.layer == 'POLY'
-                              and node.region.owner_id in channel.contributors), key=lambda ref: ref.sha256))
+        ch_rect = channel.rectangles[0]
+        # Require BOTH contributor provenance AND positive-area intersection with the channel
+        # so a gate split by a gate cut (GCUT) never attaches a disconnected segment.
+        gates = tuple(sorted((
+            node.ref for node in local.nodes
+            if node.layer in gate_layers
+            and node.region.owner_id in channel.contributors
+            and any(piece.intersection(ch_rect) is not None for piece in node.region.rectangles)
+        ), key=lambda ref: ref.sha256))
         gate_components = tuple(sorted({components[gate] for gate in gates}, key=lambda ref: ref.sha256))
         result.append(ChannelTopology(channel.ref, gates, gate_components, source_node, components[source_node],
                                        drain_node, components[drain_node], binding_ref))
@@ -220,6 +282,7 @@ Analysis = tuple[tuple[SeedLocation, ...], tuple[ChannelAssociation, ...], tuple
 
 def _analyze(local: LocalConnectivityDraft, source: SemanticCircuitDraft,
              seeds: tuple[ChannelSeed, ...], derived: EvidenceRecord) -> Analysis:
+    from layauto_v2.domain.tech_roles import resolve_tech_roles
     _require(local, source, seeds, derived)
     _owners(local, source, seeds, derived)
     binding_ref = _binding(local, source, seeds, derived)
@@ -229,7 +292,13 @@ def _analyze(local: LocalConnectivityDraft, source: SemanticCircuitDraft,
     channel_sources = tuple(layout.record(channel.owner_id).source for channel in channels)
     locations, associations, location_issues = locate_channels(selected.devices, channels, seeds,
             layout.units.canonical_tick_nm, binding_ref, channel_sources)
-    measurements, relations, fin_issues = evaluate_fins(channels, layout.records, layout.units.canonical_tick_nm, binding_ref)
+    roles = resolve_tech_roles(local.binding.drawn.payload, local.binding.physical.payload)
+    fin_profile = mapping(local.binding.physical.payload['fin_count_profile'])
+    fin_axis = str(fin_profile.get('fin_axis', 'horizontal'))
+    measurements, relations, fin_issues = evaluate_fins(
+        channels, layout.records, layout.units.canonical_tick_nm, binding_ref,
+        fin_layer=sorted(roles.fin_layers)[0], active_layers=frozenset(roles.diffusion_layers), fin_axis=fin_axis,
+    )
     return (locations, associations, _topology(local, channels, binding_ref), measurements, relations,
             _comparisons(source, associations, measurements, binding_ref), location_issues + fin_issues)
 
@@ -287,8 +356,9 @@ class ChannelIdentityDraft:
 
     @property
     def coverage(self) -> FrozenMap:
+        consumed_profile, consumed_derived = _consumed_profile_and_derived(self.local, self.derived)
         return FrozenMap({'scope': SCOPE, 'measured_axes': ('fins_per_finger', 'channel_length', 'fin_width'),
-            'consumed_profile': CONSUMED_PROFILE, 'consumed_derived': CONSUMED_DERIVED,
+            'consumed_profile': consumed_profile, 'consumed_derived': consumed_derived,
             'association_is_full_region_annotation': False, 'source_comparison': self.comparison_status,
             'inherited_local_enclosure_status': self.local.local_enclosure_status,
             'unmeasured_width_channels': tuple(item.channel_ref.to_value() for item in self.measurements
@@ -298,9 +368,11 @@ class ChannelIdentityDraft:
 
     @property
     def semantic_digest(self) -> str:
+        from layauto_v2.domain.tech_roles import resolve_tech_roles
         layout = self.local.effective.base.layout
+        roles = resolve_tech_roles(self.local.binding.drawn.payload)
         channel_boxes = {item.channel_ref: layout.record(item.active_id).rect.bounds for item in self.measurements}
-        fin_boxes = {record.id: record.rect.bounds for record in layout.records if record.layer == 'FIN'}
+        fin_boxes = {record.id: record.rect.bounds for record in layout.records if record.layer in roles.fin_layers}
         locations = tuple(FrozenMap({'device': identity_value(seed.device_id), 'seed_rect': seed.rectangle.bounds,
                            'candidates': tuple(sorted(((channel_boxes[item.channel_ref], item.intersection.bounds,
                                                          item.coverage_fraction) for item in location.intersections), key=canonical_bytes))})

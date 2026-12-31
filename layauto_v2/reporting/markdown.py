@@ -196,8 +196,20 @@ def render_markdown(report: FrozenMap) -> bytes:
     lines += ['清单未记录产物生成时间。' if generated is None else f"清单记录的产物生成时间为 {_show(generated)}。", '',
               '## 输入与冻结记录', '',
               f"采集模式 `{_show(inputs['mode'])}`，工具 `{_show(inputs['tool_name'])}`，记录 `{_show(inputs['tool_ref'])}`。"
-              f"命令 {_show(inputs['command'])}。{_show(inputs['command_note'])}", '',
-              f"技术包 {_show(inputs['tech_bundle'])}，坐标模型 {_show(inputs['coordinate_model'])}，"
+              f"命令 {_show(inputs['command'])}。{_show(inputs['command_note'])}", '']
+    if 'provenance' in inputs:
+        prov = mapping(inputs['provenance'])
+        htool = mapping(prov['header_tool'])
+        lsum = mapping(prov['limitations_summary'])
+        lines += [
+            f"证据来源分类 `{_show(prov['classification'])}`（技术包 `{_show(prov['tech_profile_id'])}` / `{_show(prov['tech_classification'])}`），"
+            f"保证级别 `{_show(prov['assurance'])}`，LVS 状态 `{_show(prov['lvs_completion_status'])}`/`{_show(prov['lvs_match_status'])}`。",
+            f"上游捕获工具 executed=`{_show(htool['executed'])}`，name=`{_show(htool['name'])}`，version=`{_show(htool['version'])}`；"
+            f"限制声明 `{_show(prov['limitations_ref'])}`（tool_captured=`{_show(lsum['tool_captured'])}`，"
+            f"real_tool_executed=`{_show(lsum['real_tool_executed'])}`，no_product_acceptance_claim=`{_show(lsum['no_product_acceptance_claim'])}`）。",
+            '',
+        ]
+    lines += [f"技术包 {_show(inputs['tech_bundle'])}，坐标模型 {_show(inputs['coordinate_model'])}，"
               f"单位 {_show(inputs['coordinate_unit'])}。下表按输入 URI 和 SHA-256 查回 checkpoint 中的捕获。", '']
     lines += [f"源 GDS `{_source(gds['source'])}` 共 {_show(gds['record_count'])} 个本地图形。"
               f"包围框 (x_min, y_min, x_max, y_max) 为 ({_show(gds['bbox_source_ticks'])})，单位为源整数 tick。"

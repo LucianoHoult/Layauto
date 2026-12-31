@@ -13,6 +13,14 @@ from typing import NoReturn
 from layauto_v2.domain.acquisition import AcquisitionRequest, AcquisitionResponse
 from layauto_v2.domain.codec import FrozenMap, Value, canonical_bytes, freeze_map
 from layauto_v2.domain.evidence import EvidenceRecord, SourceFile, SourceRef
+from layauto_v2.domain.profile_dialects import (
+    GLOBAL_MAX_JSON_DEPTH,
+    GLOBAL_MAX_TEXT_BYTES,
+    HonestyError,
+    SUPPORTED_NORMALIZED_QUERY_SCHEMAS,
+    resolve_query_dialect,
+    validate_evidence_honesty,
+)
 from layauto_v2.domain.results import EvidenceIssue, InputError, ParseResult
 from ._access import exact, integer, mapping, sequence, string
 from .calibre import parse_query
@@ -22,6 +30,12 @@ from .gds import parse_gds
 
 _OWNERS = ('drawn', 'derived', 'physical', 'formats', 'coordinate', 'rules')
 _CAPABILITIES = ('instance_xref', 'net_xref', 'device_regions', 'net_regions')
+_CLOSURE_QUERY_VERSIONS = {
+    'w004-query-requests/2': 'requests',
+    'w004-calibre-like-dialect/2': 'dialect',
+    'layauto-query-requests/1': 'requests',
+    'layauto-calibre-query-dialect/1': 'dialect',
+}
 
 
 def _resolve_posix(path: Path) -> Path:
@@ -143,8 +157,9 @@ class _Files:
 
 
 def _doc(source: SourceFile, kind: str, max_bytes: int = 1_000_000,
-         max_depth: int = 32) -> FrozenMap:
-    value = load_document(source, max_bytes=max_bytes, max_depth=max_depth)
+         max_depth: int = 32, *, allow_extended: bool = False) -> FrozenMap:
+    value = load_document(source, max_bytes=max_bytes, max_depth=max_depth,
+                          allow_extended_ceiling=allow_extended)
     validate_document(value, kind, source)
     return value
 
@@ -177,37 +192,85 @@ def _binding(files: _Files, declaration: FrozenMap, actual: SourceFile,
         _fail(header_file, code, f'{field} SHA-256 differs from actual bytes: {actual.uri}', field + '/sha256')
 
 
-def _header_status(header: FrozenMap, source: SourceFile, site: FrozenMap,
-                   tech: FrozenMap) -> None:
-    for name, expected in (('mode', site['mode']), ('classification', 'synthetic'),
-                           ('assurance', 'synthetic'), ('hierarchy_mode', 'flat')):
-        if header[name] != expected:
-            _fail(source, 'EvidenceStatusConflict', f'invalid synthetic {name}', '/' + name)
-    tool = mapping(header['tool'])
-    if tool['executed'] is not False or tool['name'] is not None or tool['version'] is not None:
-        _fail(source, 'EvidenceStatusConflict', 'dummy fixture cannot claim tool execution', '/tool')
-    if header['query_database_id'] is not None or not header['query_database_absence_reason']:
-        _fail(source, 'EvidenceStatusConflict', 'synthetic input must preserve database absence', '/query_database_id')
-    completion, match = header['lvs_completion_status'], header['lvs_match_status']
-    if (completion, match) not in (('not_run', 'not_run'), ('unknown', 'unknown')):
-        _fail(source, 'EvidenceStatusConflict', 'synthetic LVS status conflicts with acquisition', '/lvs_match_status')
-    if header['query_dialect_version'] != 'calibre_like_synthetic/2' or header['parser_contract_version'] != 'w004-query-normalized/2':
-        _fail(source, 'ParserVersionMismatch', 'unsupported query dialect/parser contract', '/parser_contract_version')
+def _header_status(
+    header: FrozenMap,
+    source: SourceFile,
+    site: FrozenMap,
+    tech: FrozenMap,
+    *,
+    tech_bundle: FrozenMap | None = None,
+    limitations: FrozenMap | None = None,
+) -> None:
+    bundle = tech_bundle if tech_bundle is not None else freeze_map({'classification': 'synthetic', 'production_technology': None})
+    try:
+        validate_evidence_honesty(
+            site=site,
+            tech_bundle=bundle,
+            header=header,
+            limitations=limitations,
+            tech=tech,
+        )
+    except HonestyError as exc:
+        _fail(source, exc.code, str(exc), exc.field)
+
+    is_legacy_header = header.get('schema_version') == 'w004-query-header/2'
+    if is_legacy_header:
+        if header['query_dialect_version'] != 'calibre_like_synthetic/2' or header['parser_contract_version'] != 'w004-query-normalized/2':
+            _fail(source, 'ParserVersionMismatch', 'unsupported query dialect/parser contract', '/parser_contract_version')
+    else:
+        if header['parser_contract_version'] not in SUPPORTED_NORMALIZED_QUERY_SCHEMAS:
+            _fail(source, 'ParserVersionMismatch', 'unsupported parser contract version', '/parser_contract_version')
+
     # The capture producer did not run a product parser. This component records its own version.
     if header['product_parser_version'] is not None:
         _fail(source, 'ParserVersionMismatch', 'capture cannot claim a product parser execution', '/product_parser_version')
+    unit_scale = mapping(mapping(tech['formats'])['unit_scale_contract'])
     unit = mapping(header['query_unit'])
-    if (unit['name'] != 'micrometres/precision' or unit['geometry_precision'] != 20000
-            or unit['axis_order'] != ('y', 'x') or exact(unit['metres_per_unit']) != exact(mapping(mapping(tech['formats'])['unit_scale_contract'])['nominal_user_unit_m'])):
+    if exact(unit['metres_per_unit']) != exact(unit_scale['nominal_user_unit_m']):
         _fail(source, 'UnitBindingMismatch', 'query unit declaration conflicts with dialect', '/query_unit')
-    if header['geometry_unit_contract'] != mapping(mapping(tech['formats'])['unit_scale_contract'])['id']:
+    if is_legacy_header:
+        if (unit['name'] != 'micrometres/precision' or unit['geometry_precision'] != 20000
+                or unit['axis_order'] != ('y', 'x')):
+            _fail(source, 'UnitBindingMismatch', 'query unit declaration conflicts with dialect', '/query_unit')
+    if header['geometry_unit_contract'] != unit_scale['id']:
         _fail(source, 'UnitBindingMismatch', 'geometry unit contract mismatch', '/geometry_unit_contract')
-    if not header['header_id'] or not header['query_run_id']:
-        _fail(source, 'EvidenceStatusConflict', 'missing header or query run identity', '/query_run_id')
 
 
-def _body(body: FrozenMap, body_file: SourceFile, files: _Files, gds_file: SourceFile,
-          top: str, tech: FrozenMap) -> None:
+def _header_dialect_binding(header: FrozenMap, source: SourceFile, dialect: FrozenMap,
+                            tech: FrozenMap) -> None:
+    spec = resolve_query_dialect(dialect)
+    if header['query_dialect_version'] != spec.id:
+        _fail(source, 'ParserVersionMismatch', 'header query_dialect_version conflicts with bound dialect', '/query_dialect_version')
+    if spec.is_legacy and header['parser_contract_version'] != 'w004-query-normalized/2':
+        _fail(source, 'ParserVersionMismatch', 'legacy query dialect requires w004-query-normalized/2', '/parser_contract_version')
+    unit = mapping(header['query_unit'])
+    unit_scale = mapping(mapping(tech['formats'])['unit_scale_contract'])
+    axis_order = tuple(string(a) for a in sequence(unit['axis_order']))
+    unit_name_ok = (
+        unit['name'] == 'micrometres/precision'
+        if spec.is_legacy
+        else string(unit['name']).replace(' ', '') == spec.raw_unit.replace(' ', '')
+    )
+    if (not unit_name_ok
+            or integer(unit['geometry_precision']) != spec.precision
+            or axis_order != spec.raw_axis_order
+            or exact(unit['metres_per_unit']) != spec.metres_per_unit
+            or exact(unit['metres_per_unit']) != exact(unit_scale['nominal_user_unit_m'])):
+        _fail(source, 'UnitBindingMismatch', 'query unit declaration conflicts with dialect', '/query_unit')
+
+
+def _body(
+    body: FrozenMap,
+    body_file: SourceFile,
+    files: _Files,
+    gds_file: SourceFile,
+    top: str,
+    tech: FrozenMap,
+    *,
+    site: FrozenMap | None = None,
+    tech_bundle: FrozenMap | None = None,
+    header: FrozenMap | None = None,
+) -> None:
     _binding(files, mapping(body['source_gds']), gds_file, body_file, '/source_gds', 'BodySourceBindingMismatch')
     if body['top'] != top:
         _fail(body_file, 'BodySourceBindingMismatch', 'body top differs from GDS', '/top')
@@ -217,11 +280,19 @@ def _body(body: FrozenMap, body_file: SourceFile, files: _Files, gds_file: Sourc
         _fail(body_file, 'BodyProfileBindingMismatch', 'body profile/operator mismatch', '/profile_ref')
     unit = mapping(body['unit'])
     nominal = mapping(mapping(tech['formats'])['unit_scale_contract'])['nominal_tick_m']
-    if unit['name'] != 'nm' or exact(unit['metres_per_tick']) != exact(nominal):
+    is_legacy_body = body.get('schema_version') == 'w004-synthetic-tapcell-context/2'
+    valid_unit_name = unit['name'] == 'nm' if is_legacy_body else unit['name'] in ('nm', 'canonical_tick')
+    if not valid_unit_name or exact(unit['metres_per_tick']) != exact(nominal):
         _fail(body_file, 'UnitBindingMismatch', 'body unit differs from source nominal unit', '/unit')
-    if (body['classification'] != 'synthetic' or body['read_only'] is not True or body['exported'] is not False
-            or body['production_matched_body_evidence'] is not False or body['lvs_status'] not in ('not_run', 'unknown')):
-        _fail(body_file, 'EvidenceStatusConflict', 'invalid synthetic body status', '/classification')
+    if site is not None and tech_bundle is not None and header is not None:
+        try:
+            validate_evidence_honesty(site=site, tech_bundle=tech_bundle, header=header, body=body, tech=tech)
+        except HonestyError as exc:
+            _fail(body_file, exc.code, str(exc), exc.field)
+    else:
+        if (body['classification'] != 'synthetic' or body['read_only'] is not True or body['exported'] is not False
+                or body['production_matched_body_evidence'] is not False or body['lvs_status'] not in ('not_run', 'unknown')):
+            _fail(body_file, 'EvidenceStatusConflict', 'invalid synthetic body status', '/classification')
     if body['coordinate_frame'] != 'source local frame; identity transform':
         _fail(body_file, 'BodyProfileBindingMismatch', 'unsupported body transform', '/coordinate_frame')
     layer_roles = {string(mapping(x)['name']): string(mapping(x)['role']) for x in sequence(mapping(tech['drawn'])['layers'])}
@@ -297,10 +368,15 @@ def _parse_inputs(session: InputParser) -> Generator[AcquisitionRequest, Acquisi
 
     try:
         site_file = yield from files.read(site_path.name)
-        site = _doc(site_file, 'site')
+        site = _doc(site_file, 'site', GLOBAL_MAX_TEXT_BYTES, GLOBAL_MAX_JSON_DEPTH, allow_extended=True)
         record('config', site, site_file)
+        is_generic_site = site['schema_version'] == 'layauto-site/1'
         tech_file = yield from files.read(string(site['tech_ref']))
-        tech_root = _doc(tech_file, 'tech')
+        tech_root = _doc(tech_file, 'tech', GLOBAL_MAX_TEXT_BYTES, GLOBAL_MAX_JSON_DEPTH, allow_extended=True)
+        is_generic_tech = tech_root['schema_version'] == 'layauto-tech-bundle/1'
+        if is_generic_site != is_generic_tech:
+            _fail(tech_file, 'UnsupportedSchema', 'site and tech bundle schema generations disagree', '/schema_version')
+        expected_owner_ver = 'layauto-tech-owner/1' if is_generic_tech else 'w004-tech-owner/2'
         owners = mapping(tech_root['owners'])
         owner_sources: dict[str, SourceFile] = {}
         owner_data: dict[str, object] = {}
@@ -314,7 +390,9 @@ def _parse_inputs(session: InputParser) -> Generator[AcquisitionRequest, Acquisi
             paths.add(files.path(owner_path))
             source = yield from files.read(owner_path)
             owner_sources[name] = source
-            document = _doc(source, name)
+            document = _doc(source, name, GLOBAL_MAX_TEXT_BYTES, GLOBAL_MAX_JSON_DEPTH, allow_extended=True)
+            if document.get('schema_version') != expected_owner_ver:
+                _fail(source, 'OwnerConflict', 'owner schema version disagrees with tech bundle generation', '/schema_version')
             keys = tuple(string(x) for x in sequence(declaration['keys']))
             if len(set(keys)) != len(keys) or set(keys) & owned or set(keys) != set(document) - {'schema_version'}:
                 _fail(tech_file, 'OwnerConflict', 'owner key declaration is duplicated or inconsistent', f'/owners/{name}/keys')
@@ -326,13 +404,27 @@ def _parse_inputs(session: InputParser) -> Generator[AcquisitionRequest, Acquisi
         max_bytes, max_depth = integer(limits['max_bytes_per_text_file']), integer(limits['max_json_depth'])
         # Reapply profile limits to bootstrap documents as well.
         for source in (site_file, tech_file, *owner_sources.values()):
-            load_document(source, max_bytes=max_bytes, max_depth=max_depth)
+            load_document(source, max_bytes=max_bytes, max_depth=max_depth,
+                          allow_extended_ceiling=is_generic_tech)
         record('tech', freeze_map({'bundle': tech_root, 'owners': tech}), tech_file, *owner_sources.values())
         policies: dict[str, object] = {}
         policy_sources: list[SourceFile] = []
         for kind, key in (('export_policy', 'export_policy_ref'), ('validation_policy', 'validation_policy_ref'), ('limitations', 'limitation_ref')):
             source = yield from files.read(string(site[key]))
-            policies[kind] = _doc(source, kind, max_bytes, max_depth)
+            doc = _doc(source, kind, max_bytes, max_depth, allow_extended=is_generic_tech)
+            ver = string(doc['schema_version'])
+            if not is_generic_site:
+                expected_policy = {'export_policy': 'w003-export-policy/1', 'validation_policy': 'w003-validation-policy/1', 'limitations': 'w003-limitations/1'}[kind]
+                if ver != expected_policy:
+                    _fail(source, 'UnsupportedSchema', f'w003-site/1 requires {expected_policy}', '/schema_version')
+            else:
+                if kind == 'export_policy' and ver != 'layauto-export-policy/1':
+                    _fail(source, 'UnsupportedSchema', 'layauto-site/1 requires layauto-export-policy/1', '/schema_version')
+                if kind == 'limitations' and ver != 'layauto-limitations/1':
+                    _fail(source, 'UnsupportedSchema', 'layauto-site/1 requires layauto-limitations/1', '/schema_version')
+                if kind == 'validation_policy' and ver == 'w003-validation-policy/1' and tech_root['classification'] != 'synthetic':
+                    _fail(source, 'UnsupportedSchema', 'w003-validation-policy/1 requires synthetic classification', '/schema_version')
+            policies[kind] = doc
             policy_sources.append(source)
         policy = freeze_map(policies)
         export = mapping(policy['export_policy'])
@@ -348,10 +440,16 @@ def _parse_inputs(session: InputParser) -> Generator[AcquisitionRequest, Acquisi
         source_file = yield from files.read(string(inputs['source_cdl']))
         target_file = yield from files.read(string(inputs['target_cdl']))
         header_file = yield from files.read(string(inputs['query_header']))
-        header = _doc(header_file, 'header', max_bytes, max_depth)
+        header = _doc(header_file, 'header', max_bytes, max_depth, allow_extended=is_generic_tech)
+        expected_header_ver = 'layauto-query-header/1' if is_generic_site else 'w004-query-header/2'
+        if header['schema_version'] != expected_header_ver:
+            _fail(header_file, 'UnsupportedSchema', f'site requires {expected_header_ver}', '/schema_version')
         body_file = yield from files.read(string(inputs['body_context']), missing_code='RequiredBodyContextUnavailable')
-        body = _doc(body_file, 'body', max_bytes, max_depth)
-        _header_status(header, header_file, site, tech)
+        body = _doc(body_file, 'body', max_bytes, max_depth, allow_extended=is_generic_tech)
+        expected_body_ver = 'layauto-body-context/1' if is_generic_site else 'w004-synthetic-tapcell-context/2'
+        if body['schema_version'] != expected_body_ver:
+            _fail(body_file, 'UnsupportedSchema', f'site requires {expected_body_ver}', '/schema_version')
+        _header_status(header, header_file, site, tech, tech_bundle=tech_root, limitations=mapping(policy['limitations']))
         if files.path(string(header['limitations_ref'])) != files.path(policy_sources[2].uri):
             _fail(header_file, 'InputBindingMismatch', 'limitations selection differs', '/limitations_ref')
         for key, source in (('layout', gds_file), ('source_netlist', source_file), ('target', target_file)):
@@ -366,6 +464,7 @@ def _parse_inputs(session: InputParser) -> Generator[AcquisitionRequest, Acquisi
         seen: set[Path] = set()
         uris: list[str] = []
         query_docs: dict[str, SourceFile] = {}
+        query_payloads: dict[str, FrozenMap] = {}
         for index, item in enumerate(entries):
             entry = mapping(item)
             uri = string(entry['uri'])
@@ -377,17 +476,25 @@ def _parse_inputs(session: InputParser) -> Generator[AcquisitionRequest, Acquisi
             source = yield from files.read(uri)
             _binding(files, entry, source, header_file, f'/closure/entries/{index}', 'ClosureHashMismatch')
             if path not in required:
-                document = load_document(source, max_bytes=max_bytes, max_depth=max_depth)
+                document = load_document(source, max_bytes=max_bytes, max_depth=max_depth,
+                                         allow_extended_ceiling=is_generic_tech)
                 version = document.get('schema_version')
-                query_kind = {'w004-query-requests/2': 'requests', 'w004-calibre-like-dialect/2': 'dialect'}.get(str(version))
+                query_kind = _CLOSURE_QUERY_VERSIONS.get(str(version))
                 if query_kind is None or query_kind in query_docs:
                     _fail(header_file, 'DependencyClosureMismatch', 'unknown or duplicate closure dependency', f'/closure/entries/{index}')
                 validate_document(document, query_kind, source)
                 query_docs[query_kind] = source
+                query_payloads[query_kind] = document
         if not required <= seen or set(query_docs) != {'requests', 'dialect'}:
             _fail(header_file, 'DependencyClosureMismatch', 'closure omits selected required files or query contracts', '/closure/entries')
+        req_generic = query_payloads['requests']['schema_version'] == 'layauto-query-requests/1'
+        dia_generic = query_payloads['dialect']['schema_version'] == 'layauto-calibre-query-dialect/1'
+        header_generic = header['schema_version'] == 'layauto-query-header/1'
+        if req_generic != dia_generic or req_generic != header_generic:
+            _fail(header_file, 'DependencyClosureMismatch', 'query header, requests, and dialect schema generations disagree', '/closure/entries')
         if uris != sorted(uris) or closure['sha256'] != _manifest_digest(entries):
             _fail(header_file, 'ClosureHashMismatch', 'closure digest/order mismatch', '/closure/sha256')
+        _header_dialect_binding(header, header_file, query_payloads['dialect'], tech)
         raw: list[SourceFile] = []
         raw_paths: set[Path] = set()
         capabilities: set[str] = set()
@@ -417,7 +524,8 @@ def _parse_inputs(session: InputParser) -> Generator[AcquisitionRequest, Acquisi
         source_tops = {string(mapping(x)['name']) for x in sequence(source_cdl['tops'])}
         if identities['layout'] != top or identities['source'] not in source_tops:
             _fail(header_file, 'TopBindingMismatch', 'header top does not match source documents', '/top_identities')
-        _body(body, body_file, files, gds_file, top, tech)
+        _body(body, body_file, files, gds_file, top, tech,
+              site=site, tech_bundle=tech_root, header=header)
         record('body', body, body_file, gds_file)
         query = parse_query(tuple(raw), header, query_docs['requests'], query_docs['dialect'], tech,
                             derived_source=owner_sources['derived'])
@@ -429,7 +537,8 @@ def _parse_inputs(session: InputParser) -> Generator[AcquisitionRequest, Acquisi
             cache_present = yield from files.probe(path)
             if cache_present:
                 source = yield from files.read(str(path))
-                cache = load_document(source, max_bytes=max_bytes, max_depth=max_depth)
+                cache = load_document(source, max_bytes=max_bytes, max_depth=max_depth,
+                                      allow_extended_ceiling=is_generic_tech)
                 if canonical_bytes(cache) != canonical_bytes(query[capability]):
                     _fail(source, 'NormalizedCacheMismatch', 'cache differs from reparsed raw evidence', '/')
         value = freeze_map({'config': site, 'tech': tech, 'tech_bundle': tech_root,

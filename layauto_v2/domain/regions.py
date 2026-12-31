@@ -188,31 +188,62 @@ class OperatorBinding:
                 raise ValueError('region operators require one ' + kind + ' owner')
             source_value(value.sources[0])
             validate_closed_graph(value, (EvidenceRecord, SourceRef))
-            if value.payload.get('schema_version') != 'w004-tech-owner/2':
+            if value.payload.get('schema_version') not in ('w004-tech-owner/2', 'layauto-tech-owner/1'):
                 raise _problem(value.sources[0], '/schema_version', 'unsupported region policy owner version')
-        for field, expected in CONSUMED_PHYSICAL.items():
-            parent, key = field[1:].split('/', 1)
-            key = key.replace('~1', '/').replace('~0', '~')
-            section = self.physical.payload.get(parent)
-            actual = section.get(key) if type(section) is FrozenMap else None
-            if actual != expected:
-                raise _problem(self.physical.sources[0], field,
-                               'selected region operator/profile semantics are unsupported')
-        rows = tuple(mapping(row) for row in sequence(self.drawn.payload.get('layers')))
-        for name, role in (('OD', 'diffusion'), ('POLY', 'gate'), ('LI', 'interconnect'), ('CUT', 'cut')):
-            matches = [(i, row) for i, row in enumerate(rows) if row.get('name') == name]
-            if len(matches) != 1:
-                raise _problem(self.drawn.sources[0], '/layers', 'selected toy region layer must resolve uniquely: ' + name)
-            index, row = matches[0]
-            if row.get('role') != role:
-                raise _problem(self.drawn.sources[0], f'/layers/{index}/role', 'unsupported region layer role: ' + name)
-            if name == 'CUT':
-                for key, expected in (('cut_target', 'LI'), ('effective_geometry_operator', 'rectangle_set_difference/1')):
-                    if row.get(key) != expected:
-                        raise _problem(self.drawn.sources[0], f'/layers/{index}/{key}', 'unsupported CUT target/operator')
-        for index, row in enumerate(rows):
-            if row.get('role') == 'cut' and row.get('name') != 'CUT':
-                raise _problem(self.drawn.sources[0], f'/layers/{index}/role', 'additional cut policy is outside the selected toy subset')
+        if self.physical.payload.get('schema_version') != self.drawn.payload.get('schema_version'):
+            raise _problem(self.drawn.sources[0], '/schema_version', 'physical and drawn owner versions disagree')
+        if self.physical.payload.get('schema_version') == 'w004-tech-owner/2':
+            for field, expected in CONSUMED_PHYSICAL.items():
+                parent, key = field[1:].split('/', 1)
+                key = key.replace('~1', '/').replace('~0', '~')
+                section = self.physical.payload.get(parent)
+                actual = section.get(key) if type(section) is FrozenMap else None
+                if actual != expected:
+                    raise _problem(self.physical.sources[0], field,
+                                   'selected region operator/profile semantics are unsupported')
+            rows = tuple(mapping(row) for row in sequence(self.drawn.payload.get('layers')))
+            for name, role in (('OD', 'diffusion'), ('POLY', 'gate'), ('LI', 'interconnect'), ('CUT', 'cut')):
+                matches = [(i, row) for i, row in enumerate(rows) if row.get('name') == name]
+                if len(matches) != 1:
+                    raise _problem(self.drawn.sources[0], '/layers', 'selected toy region layer must resolve uniquely: ' + name)
+                index, row = matches[0]
+                if row.get('role') != role:
+                    raise _problem(self.drawn.sources[0], f'/layers/{index}/role', 'unsupported region layer role: ' + name)
+                if name == 'CUT':
+                    for key, expected in (('cut_target', 'LI'), ('effective_geometry_operator', 'rectangle_set_difference/1')):
+                        if row.get(key) != expected:
+                            raise _problem(self.drawn.sources[0], f'/layers/{index}/{key}', 'unsupported CUT target/operator')
+            for index, row in enumerate(rows):
+                if row.get('role') == 'cut' and row.get('name') != 'CUT':
+                    raise _problem(self.drawn.sources[0], f'/layers/{index}/role', 'additional cut policy is outside the selected toy subset')
+        else:
+            from .profile_dialects import SD_SPLIT_AXES
+            from .tech_roles import resolve_tech_roles
+            fin = mapping(self.physical.payload.get('fin_count_profile'))
+            extraction = mapping(self.physical.payload.get('device_extraction_contract'))
+            operators = mapping(self.physical.payload.get('operators'))
+            if fin.get('id') not in ('toy_fin_crossing/1', 'static_fin_crossing/1'):
+                raise _problem(self.physical.sources[0], '/fin_count_profile/id', 'unsupported fin count profile')
+            if fin.get('fin_representation') != 'explicit_static_fin_plus_active_window':
+                raise _problem(self.physical.sources[0], '/fin_count_profile/fin_representation', 'unsupported fin representation')
+            if extraction.get('id') not in ('toy_device_terminal_context/2', 'device_terminal_context/1'):
+                raise _problem(self.physical.sources[0], '/device_extraction_contract/id', 'unsupported device extraction contract')
+            sd_axis = extraction.get('sd_split_axis', 'x_left_s_right_d')
+            if type(sd_axis) is not str or sd_axis not in SD_SPLIT_AXES:
+                raise _problem(self.physical.sources[0], '/device_extraction_contract/sd_split_axis', 'unsupported S/D split axis')
+            for op in ('rectangle_set_difference/1', 'terminal_split/1'):
+                if op not in operators:
+                    raise _problem(self.physical.sources[0], '/operators/' + op.replace('/', '~1'), 'required region operator missing')
+            try:
+                roles = resolve_tech_roles(self.drawn.payload)
+            except ValueError as exc:
+                raise _problem(self.drawn.sources[0], '/layers', str(exc)) from exc
+            if not roles.diffusion_layers or not roles.gate_layers:
+                raise _problem(self.drawn.sources[0], '/layers', 'region operators require declared diffusion and gate layers')
+            rows = tuple(mapping(row) for row in sequence(self.drawn.payload.get('layers')))
+            for index, row in enumerate(rows):
+                if row.get('role') == 'cut' and row.get('effective_geometry_operator') != 'rectangle_set_difference/1':
+                    raise _problem(self.drawn.sources[0], f'/layers/{index}/effective_geometry_operator', 'unsupported cut operator')
         # Legacy evidence DTOs predate these strict literal guards. Ensure their
         # complete retained values are closed too, without altering those DTOs.
         self.to_value()
@@ -223,7 +254,19 @@ class OperatorBinding:
 
     @property
     def consumed(self) -> FrozenMap:
-        return CONSUMED_PHYSICAL
+        if self.physical.payload.get('schema_version') == 'w004-tech-owner/2':
+            return CONSUMED_PHYSICAL
+        fin = mapping(self.physical.payload['fin_count_profile'])
+        extraction = mapping(self.physical.payload['device_extraction_contract'])
+        operators = mapping(self.physical.payload['operators'])
+        return FrozenMap({
+            '/fin_count_profile/id': fin['id'],
+            '/fin_count_profile/fin_representation': fin['fin_representation'],
+            '/device_extraction_contract/id': extraction['id'],
+            '/device_extraction_contract/sd_split_axis': extraction.get('sd_split_axis', 'x_left_s_right_d'),
+            '/operators/rectangle_set_difference~11': operators['rectangle_set_difference/1'],
+            '/operators/terminal_split~11': operators['terminal_split/1'],
+        })
 
     def to_value(self) -> FrozenMap:
         return FrozenMap({'schema': self.schema_version, 'physical': evidence_value(self.physical),

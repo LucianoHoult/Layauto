@@ -476,12 +476,59 @@ def _index(values: Value, key: str, path: str) -> dict[str, FrozenMap]:
     return result
 
 
+_GENERIC_VERSION_BY_KIND: dict[str, str] = {
+    'site': 'layauto-site/1',
+    'tech': 'layauto-tech-bundle/1',
+    'drawn': 'layauto-tech-owner/1',
+    'derived': 'layauto-tech-owner/1',
+    'physical': 'layauto-tech-owner/1',
+    'formats': 'layauto-tech-owner/1',
+    'coordinate': 'layauto-tech-owner/1',
+    'rules': 'layauto-tech-owner/1',
+    'export_policy': 'layauto-export-policy/1',
+    'validation_policy': 'layauto-validation-policy/1',
+    'limitations': 'layauto-limitations/1',
+    'header': 'layauto-query-header/1',
+    'body': 'layauto-body-context/1',
+    'requests': 'layauto-query-requests/1',
+    'dialect': 'layauto-calibre-query-dialect/1',
+}
+_GENERIC_SCHEMAS_CACHE: dict[str, Check] | None = None
+
+
+def _generic_schemas() -> dict[str, Check]:
+    global _GENERIC_SCHEMAS_CACHE
+    if _GENERIC_SCHEMAS_CACHE is None:
+        from ._generic_schemas import build_generic_schemas
+        built = build_generic_schemas({})
+        _GENERIC_SCHEMAS_CACHE = {k: v for k, v in built.items()}  # type: ignore[misc]
+    return _GENERIC_SCHEMAS_CACHE
+
+
+def is_generic_payload(doc: FrozenMap, kind: str) -> bool:
+    return kind in _GENERIC_VERSION_BY_KIND and doc.get('schema_version') == _GENERIC_VERSION_BY_KIND[kind]
+
+
 def validate_payload(doc: FrozenMap, kind: str) -> None:
-    try:
-        check = SCHEMAS[kind]
-    except KeyError as exc:
-        raise SchemaError('', f'unsupported document kind: {kind}', 'UnsupportedSchema') from exc
-    check(doc, '')
+    if kind not in SCHEMAS:
+        raise SchemaError('', f'unsupported document kind: {kind}', 'UnsupportedSchema')
+    if is_generic_payload(doc, kind):
+        from ._generic_schemas import validate_generic_payload
+        _generic_schemas()[kind](doc, '')
+        if kind in ('tech', 'site', 'export_policy', 'header'):
+            pass
+        elif kind == 'requests':
+            requests = _index(doc['requests'], 'path', '/requests')
+            all_ids: list[Value] = []
+            for row in requests.values():
+                all_ids.extend(_array(row['record_ids']))
+            _unique(tuple(all_ids), '/requests/record_ids')
+            return
+        else:
+            validate_generic_payload(doc, kind)
+            return
+    else:
+        SCHEMAS[kind](doc, '')
     if kind == 'tech':
         owners = _map(doc['owners'])
         seen_paths: set[str] = set()
@@ -552,13 +599,13 @@ def validate_payload(doc: FrozenMap, kind: str) -> None:
         _unique(_array(_map(doc['query_unit'])['axis_order']), '/query_unit/axis_order')
     elif kind == 'requests':
         requests = _index(doc['requests'], 'path', '/requests')
-        all_ids: list[Value] = []
+        request_record_ids: list[Value] = []
         for path, row in requests.items():
             command = 'DEVICE INFO' if row['capability'] == 'device_regions' else 'NET SHAPES'
             if row['command_intent'] != command:
                 raise SchemaError(f'/requests/{path}/command_intent', 'command and capability disagree')
-            all_ids.extend(_array(row['record_ids']))
-        _unique(tuple(all_ids), '/requests/record_ids')
+            request_record_ids.extend(_array(row['record_ids']))
+        _unique(tuple(request_record_ids), '/requests/record_ids')
     elif kind == 'dialect':
         geometry = _map(doc['geometry'])
         if rational(geometry['raw_tick_nm']) != Fraction(1000, _int(geometry['precision'])):
@@ -594,6 +641,7 @@ def _validate_rules(doc: FrozenMap) -> None:
 def validate_tech_payload(tech: FrozenMap) -> None:
     if set(tech) != set(OWNER_KEYS):
         raise SchemaError('', 'exactly the six declared owners are required', 'OwnerConflict')
+    versions: set[object] = set()
     for kind, doc in tech.items():
         if not isinstance(doc, FrozenMap):
             raise SchemaError(f'/{kind}', 'owner must be an object')
@@ -601,6 +649,13 @@ def validate_tech_payload(tech: FrozenMap) -> None:
             validate_payload(doc, kind)
         except SchemaError as exc:
             raise SchemaError(f'/{kind}{exc.path}', str(exc), exc.code) from exc
+        versions.add(doc.get('schema_version'))
+    if len(versions) != 1:
+        raise SchemaError('', 'all six tech owners must share the same schema_version generation', 'OwnerConflict')
+    if next(iter(versions)) == 'layauto-tech-owner/1':
+        from ._generic_schemas import validate_generic_tech_cross_fields
+        validate_generic_tech_cross_fields(tech)
+        return
     drawn = _map(tech['drawn'])
     derived = _map(tech['derived'])
     physical = _map(tech['physical'])

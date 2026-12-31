@@ -93,3 +93,6 @@ def all_mandatory_toy_rules(ctx: ValidationInputs, repository: PublicationReposi
     return {'rule_audit': ref.id, 'checking_context': audit.binding.context_ref.id,
             'snapshot': audit.binding.snapshot_ref.id, 'rules_uri': uri, 'rules_sha256': sha,
             'checks': observations}
+
+
+all_mandatory_rules = all_mandatory_toy_rules

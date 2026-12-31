@@ -51,8 +51,8 @@ def captured_analysis_files(root: str, aliases: FrozenMap) -> AnalysisFiles:
 
 
 def _analysis_doc(source: SourceFile, kind: str, max_bytes: int = 1_000_000,
-                  max_depth: int = 32) -> FrozenMap:
-    doc = load_document(source, max_bytes=max_bytes, max_depth=max_depth)
+                  max_depth: int = 32, *, allow_extended: bool = False) -> FrozenMap:
+    doc = load_document(source, max_bytes=max_bytes, max_depth=max_depth, allow_extended_ceiling=allow_extended)
     if kind == 'analysis_header' and doc.get('schema_version') == 'w004-query-header/2':
         raise InputError('unsupported', 'LegacyFullHeaderRequiresExplicitMigration',
                          'legacy full header requires explicit synthetic migration', source.ref())
@@ -68,18 +68,22 @@ def _analysis_doc(source: SourceFile, kind: str, max_bytes: int = 1_000_000,
 
 
 def parse_analysis(files: AnalysisFiles, manifest_uri: str) -> Generator[AcquisitionRequest, AcquisitionResponse, LocalAnalysisEvidence]:
+    from layauto_v2.domain.profile_dialects import GLOBAL_MAX_JSON_DEPTH, GLOBAL_MAX_TEXT_BYTES
+    from .reader import _header_dialect_binding
     completed: list[EvidenceRecord] = []
     def record(kind: str, payload: FrozenMap, *sources: SourceFile) -> None:
         completed.append(EvidenceRecord(kind, payload, tuple(s.ref() for s in sources)))
     try:
         site_file = yield from files.read(manifest_uri)
-        site = _analysis_doc(site_file, 'analysis_manifest')
+        site = _analysis_doc(site_file, 'analysis_manifest', GLOBAL_MAX_TEXT_BYTES, GLOBAL_MAX_JSON_DEPTH, allow_extended=True)
         record('config', site, site_file)
         if site['purpose'] != 'local_readonly' or site['mode'] != 'dummy_fixture':
             raise InputError('unsupported', 'UnsupportedAnalysisPurpose' if site['purpose'] != 'local_readonly' else 'UnsupportedAnalysisMode',
-                             'only synthetic local read-only analysis is supported', site_file.ref())
+                             'only local read-only pre-captured analysis is supported', site_file.ref())
         tech_file = yield from files.read(string(site['tech_ref']))
-        tech_root = _doc(tech_file, 'tech')
+        tech_root = _doc(tech_file, 'tech', GLOBAL_MAX_TEXT_BYTES, GLOBAL_MAX_JSON_DEPTH, allow_extended=True)
+        is_generic_tech = tech_root['schema_version'] == 'layauto-tech-bundle/1'
+        expected_owner_ver = 'layauto-tech-owner/1' if is_generic_tech else 'w004-tech-owner/2'
         owners = mapping(tech_root['owners'])
         owner_sources: dict[str, SourceFile] = {}
         owner_data: dict[str, object] = {}
@@ -93,7 +97,9 @@ def parse_analysis(files: AnalysisFiles, manifest_uri: str) -> Generator[Acquisi
             paths.add(files.path(owner_path))
             source = yield from files.read(owner_path)
             owner_sources[name] = source
-            document = _doc(source, name)
+            document = _doc(source, name, GLOBAL_MAX_TEXT_BYTES, GLOBAL_MAX_JSON_DEPTH, allow_extended=True)
+            if document.get('schema_version') != expected_owner_ver:
+                _fail(source, 'OwnerConflict', 'owner schema version disagrees with tech bundle generation', '/schema_version')
             keys = tuple(string(x) for x in sequence(declaration['keys']))
             if len(set(keys)) != len(keys) or set(keys) & owned or set(keys) != set(document) - {'schema_version'}:
                 _fail(tech_file, 'OwnerConflict', 'owner key declaration is duplicated or inconsistent', f'/owners/{name}/keys')
@@ -105,17 +111,17 @@ def parse_analysis(files: AnalysisFiles, manifest_uri: str) -> Generator[Acquisi
         max_bytes, max_depth = integer(limits['max_bytes_per_text_file']), integer(limits['max_json_depth'])
         # Reapply profile limits to bootstrap documents as well.
         for source in (site_file, tech_file, *owner_sources.values()):
-            load_document(source, max_bytes=max_bytes, max_depth=max_depth)
+            load_document(source, max_bytes=max_bytes, max_depth=max_depth, allow_extended_ceiling=is_generic_tech)
         record('tech', freeze_map({'bundle': tech_root, 'owners': tech}), tech_file, *owner_sources.values())
         limitation_file = yield from files.read(string(site['limitation_ref']))
-        limitations = _doc(limitation_file, 'limitations', max_bytes, max_depth)
+        limitations = _doc(limitation_file, 'limitations', max_bytes, max_depth, allow_extended=is_generic_tech)
         record('limitations', limitations, limitation_file)
         inputs = mapping(site['inputs'])
         gds_file = yield from files.read(string(inputs['gds']))
         source_file = yield from files.read(string(inputs['source_cdl']))
         header_file = yield from files.read(string(inputs['query_header']))
-        header = _analysis_doc(header_file, 'analysis_header', max_bytes, max_depth)
-        _header_status(header, header_file, site, tech)
+        header = _analysis_doc(header_file, 'analysis_header', max_bytes, max_depth, allow_extended=is_generic_tech)
+        _header_status(header, header_file, site, tech, tech_bundle=tech_root, limitations=limitations)
         if files.path(string(header['limitations_ref'])) != files.path(limitation_file.uri):
             _fail(header_file, 'InputBindingMismatch', 'limitations selection differs', '/limitations_ref')
         for key, source in (('layout', gds_file), ('source_netlist', source_file)):
@@ -130,6 +136,11 @@ def parse_analysis(files: AnalysisFiles, manifest_uri: str) -> Generator[Acquisi
         seen: set[Path] = set()
         uris: list[str] = []
         query_docs: dict[str, SourceFile] = {}
+        query_payloads: dict[str, FrozenMap] = {}
+        closure_versions = {
+            'w004-query-requests/2': 'requests', 'w004-calibre-like-dialect/2': 'dialect',
+            'layauto-query-requests/1': 'requests', 'layauto-calibre-query-dialect/1': 'dialect',
+        }
         for index, item in enumerate(entries):
             entry = mapping(item)
             uri = string(entry['uri'])
@@ -141,17 +152,23 @@ def parse_analysis(files: AnalysisFiles, manifest_uri: str) -> Generator[Acquisi
             source = yield from files.read(uri)
             _binding(files, entry, source, header_file, f'/closure/entries/{index}', 'ClosureHashMismatch')
             if path not in required:
-                document = load_document(source, max_bytes=max_bytes, max_depth=max_depth)
+                document = load_document(source, max_bytes=max_bytes, max_depth=max_depth, allow_extended_ceiling=is_generic_tech)
                 version = document.get('schema_version')
-                query_kind = {'w004-query-requests/2': 'requests', 'w004-calibre-like-dialect/2': 'dialect'}.get(str(version))
+                query_kind = closure_versions.get(str(version))
                 if query_kind is None or query_kind in query_docs:
                     _fail(header_file, 'DependencyClosureMismatch', 'unknown or duplicate closure dependency', f'/closure/entries/{index}')
                 validate_document(document, query_kind, source)
                 query_docs[query_kind] = source
+                query_payloads[query_kind] = document
         if not required <= seen or set(query_docs) != {'requests', 'dialect'}:
             _fail(header_file, 'DependencyClosureMismatch', 'closure omits selected required files or query contracts', '/closure/entries')
+        req_generic = query_payloads['requests']['schema_version'] == 'layauto-query-requests/1'
+        dia_generic = query_payloads['dialect']['schema_version'] == 'layauto-calibre-query-dialect/1'
+        if req_generic != dia_generic:
+            _fail(header_file, 'DependencyClosureMismatch', 'query requests and dialect generations disagree', '/closure/entries')
         if uris != sorted(uris) or closure['sha256'] != _manifest_digest(entries):
             _fail(header_file, 'ClosureHashMismatch', 'closure digest/order mismatch', '/closure/sha256')
+        _header_dialect_binding(header, header_file, query_payloads['dialect'], tech)
         raw: list[SourceFile] = []
         raw_paths: set[Path] = set()
         capabilities: set[str] = set()
@@ -189,7 +206,7 @@ def parse_analysis(files: AnalysisFiles, manifest_uri: str) -> Generator[Acquisi
             cache_present = yield from files.probe(path)
             if cache_present:
                 source = yield from files.read(str(path))
-                cache = load_document(source, max_bytes=max_bytes, max_depth=max_depth)
+                cache = load_document(source, max_bytes=max_bytes, max_depth=max_depth, allow_extended_ceiling=is_generic_tech)
                 if canonical_bytes(cache) != canonical_bytes(query[capability]):
                     _fail(source, 'NormalizedCacheMismatch', 'cache differs from reparsed raw evidence', '/')
         value = freeze_map({'config': site, 'tech': tech, 'tech_bundle': tech_root,
@@ -230,6 +247,14 @@ def acquire_selections(evidence: LocalAnalysisEvidence) -> tuple[
     selected: list[SourceFile | None] = []
     issues: list[EvidenceIssue] = []
     config = None if evidence.value is None else mapping(evidence.value['config'])
+    max_bytes, max_depth, allow_extended = 1_000_000, 32, False
+    if evidence.value is not None:
+        tech_val = mapping(evidence.value['tech'])
+        formats = mapping(tech_val['formats'])
+        limits = mapping(formats['limits'])
+        max_bytes = integer(limits['max_bytes_per_text_file'])
+        max_depth = integer(limits['max_json_depth'])
+        allow_extended = formats.get('schema_version') == 'layauto-tech-owner/1'
     for field, kind in (('external_body', 'synthetic_context'), ('manual_intent', 'declaration')):
         selection = None if config is None else config.get(field)
         if not isinstance(selection, FrozenMap) or selection['kind'] != kind:
@@ -244,7 +269,7 @@ def acquire_selections(evidence: LocalAnalysisEvidence) -> tuple[
             except StopIteration as done:
                 selected.append(done.value)
                 try:
-                    doc = load_document(done.value)
+                    doc = load_document(done.value, max_bytes=max_bytes, max_depth=max_depth, allow_extended_ceiling=allow_extended)
                 except InputError as exc:
                     issues.append(exc.issue)
                 else:

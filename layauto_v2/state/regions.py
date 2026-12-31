@@ -12,7 +12,7 @@ from layauto_v2.domain.codec import FrozenMap, canonical_bytes, digest
 from layauto_v2.domain.evidence import EvidenceRecord, SourceRef
 from layauto_v2.domain.geometry import (
     DrawnRecord, GeometryRecordId, GeometryRef, LayerPolicy, OccupantFragmentId,
-    Rect, StreamLayerKey, UnitBinding,
+    Rect, StreamLayerKey, UnitBinding, mapping,
 )
 from layauto_v2.domain.regions import (
     VERSION, ExactRegion, OperatorBinding, RecordRegions, RegionProblem, RegionRef, validate_closed_graph,
@@ -111,21 +111,55 @@ def _records(base: BaseOccupancy, operators: OperatorBinding) -> tuple[RecordReg
             raise RegionProblem(EvidenceIssue('unsupported', 'UnsupportedRegionOperator',
                                               'invalid closed region policy owner: ' + str(exc),
                                               replace(owner.sources[0], field=exc.path or '/'))) from exc
+    from layauto_v2.domain.tech_roles import resolve_tech_roles
+    roles = resolve_tech_roles(operators.drawn.payload, operators.physical.payload)
+    extraction = mapping(operators.physical.payload['device_extraction_contract'])
+    sd_axis = str(extraction.get('sd_split_axis', 'x_left_s_right_d'))
     unit_ref, operator_ref = operators.unit_ref, operators.ref
-    cuts = tuple(record for record in layout.records if record.layer == 'CUT')
-    gates = tuple(record for record in layout.records if record.layer == 'POLY')
-    results: list[RecordRegions] = []
-    for record in sorted(layout.records, key=lambda item: item.id.sha256):
-        if record.layer == 'LI':
-            applicable = tuple(cut for cut in cuts if record.rect.intersection(cut.rect) is not None)
+
+    records_sorted = sorted(layout.records, key=lambda item: item.id.sha256)
+    cuts_by_layer: dict[str, tuple[DrawnRecord, ...]] = {
+        cut_layer: tuple(r for r in records_sorted if r.layer == cut_layer)
+        for target_layer in roles.cuts_by_target
+        for cut_layer in roles.cut_layers_for(target_layer)
+    }
+
+    # Phase 1: Cut subtraction for every cut-targeted layer (interconnect, gate, etc.)
+    results_by_id: dict[GeometryRecordId, RecordRegions] = {}
+    cut_effective_by_record: dict[GeometryRecordId, tuple[Rect, ...]] = {}
+    for record in records_sorted:
+        if record.layer in roles.cuts_by_target:
+            cut_layers = roles.cut_layers_for(record.layer)
+            applicable = tuple(
+                cut for cl in cut_layers for cut in cuts_by_layer.get(cl, ())
+                if record.rect.intersection(cut.rect) is not None
+            )
             contributors = tuple(sorted((cut.id for cut in applicable), key=lambda item: item.sha256))
             groups = _groups(slab_difference(record.rect, (cut.rect for cut in applicable)))
             regions = tuple(ExactRegion(record.id, 'effective', contributors, unit_ref, operator_ref, group)
                             for group in groups)
-            results.append(RecordRegions(record.id, 'cut', contributors, unit_ref, operator_ref, regions))
-        elif record.layer == 'OD':
-            applicable = tuple(gate for gate in gates if record.rect.intersection(gate.rect) is not None)
-            stripes = {gate.rect for gate in applicable}
+            results_by_id[record.id] = RecordRegions(record.id, 'cut', contributors, unit_ref, operator_ref, regions)
+            cut_effective_by_record[record.id] = tuple(r for group in groups for r in group)
+
+    # Phase 2: Gate effective pieces -> diffusion channel & S/D split
+    gate_pieces: list[tuple[GeometryRecordId, Rect]] = []
+    for record in records_sorted:
+        if record.layer in roles.gate_layers:
+            if record.id in cut_effective_by_record:
+                for piece_rect in cut_effective_by_record[record.id]:
+                    gate_pieces.append((record.id, piece_rect))
+            else:
+                gate_pieces.append((record.id, record.rect))
+
+    for record in records_sorted:
+        if record.layer in roles.diffusion_layers:
+            if record.layer in roles.cuts_by_target:
+                raise RegionProblem(EvidenceIssue('unsupported', 'UnsupportedCutTarget',
+                                                  'cut on diffusion layer is not supported',
+                                                  replace(record.source, field='/cut_target')))
+            applicable_gates = tuple((gid, grect) for gid, grect in gate_pieces
+                                     if record.rect.intersection(grect) is not None)
+            stripes = {grect for _, grect in applicable_gates}
             if len(stripes) != 1:
                 raise RegionProblem(EvidenceIssue('unsupported', 'AmbiguousGateStripe',
                                                   'active requires exactly one positive-area gate stripe',
@@ -133,19 +167,34 @@ def _records(base: BaseOccupancy, operators: OperatorBinding) -> tuple[RecordReg
             channel = record.rect.intersection(next(iter(stripes)))
             assert channel is not None
             active = record.rect
-            if not (active.y0 == channel.y0 and active.y1 == channel.y1
-                    and active.x0 < channel.x0 < channel.x1 < active.x1):
+            if sd_axis in ('x_left_s_right_d', 'x_left_d_right_s'):
+                if not (active.y0 == channel.y0 and active.y1 == channel.y1
+                        and active.x0 < channel.x0 < channel.x1 < active.x1):
+                    raise RegionProblem(EvidenceIssue('unsupported', 'UnsupportedTerminalSplit',
+                                                      'channel must divide all active coverage into left and right terminals',
+                                                      replace(record.source, field='/terminal_split')))
+                left_rect = Rect(active.x0, active.y0, channel.x0, active.y1)
+                right_rect = Rect(channel.x1, active.y0, active.x1, active.y1)
+                source, drain = (left_rect, right_rect) if sd_axis == 'x_left_s_right_d' else (right_rect, left_rect)
+            elif sd_axis == 'y_bottom_s_top_d':
+                if not (active.x0 == channel.x0 and active.x1 == channel.x1
+                        and active.y0 < channel.y0 < channel.y1 < active.y1):
+                    raise RegionProblem(EvidenceIssue('unsupported', 'UnsupportedTerminalSplit',
+                                                      'channel must divide all active coverage into bottom S and top D',
+                                                      replace(record.source, field='/terminal_split')))
+                source = Rect(active.x0, active.y0, active.x1, channel.y0)
+                drain = Rect(active.x0, channel.y1, active.x1, active.y1)
+            else:
                 raise RegionProblem(EvidenceIssue('unsupported', 'UnsupportedTerminalSplit',
-                                                  'channel must divide all active coverage into left S and right D',
+                                                  f'unsupported sd_split axis: {sd_axis}',
                                                   replace(record.source, field='/terminal_split')))
-            contributors = tuple(sorted((gate.id for gate in applicable), key=lambda item: item.sha256))
-            source = Rect(active.x0, active.y0, channel.x0, active.y1)
-            drain = Rect(channel.x1, active.y0, active.x1, active.y1)
+            contributors = tuple(sorted({gid for gid, _ in applicable_gates}, key=lambda item: item.sha256))
             regions = (ExactRegion(record.id, 'channel', contributors, unit_ref, operator_ref, (channel,)),
                        ExactRegion(record.id, 'S', contributors, unit_ref, operator_ref, (source,)),
                        ExactRegion(record.id, 'D', contributors, unit_ref, operator_ref, (drain,)))
-            results.append(RecordRegions(record.id, 'terminal', contributors, unit_ref, operator_ref, regions))
-    return tuple(results)
+            results_by_id[record.id] = RecordRegions(record.id, 'terminal', contributors, unit_ref, operator_ref, regions)
+
+    return tuple(results_by_id[record.id] for record in records_sorted if record.id in results_by_id)
 
 
 @dataclass(frozen=True)

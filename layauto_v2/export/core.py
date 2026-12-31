@@ -27,16 +27,26 @@ def _paths(policy: FrozenMap, site: FrozenMap) -> tuple[str, tuple[tuple[Artifac
     with at(source):
         directory = _token(text(policy['output_directory']), source + '/output_directory')
         prefix = directory + '/{run_id}/{snapshot_id}/{export_attempt_id}/'
+        if policy['schema_version'] not in ('w003-export-policy/1', 'layauto-export-policy/1'):
+            raise ExportError('UnsupportedExportPolicy', source + '/schema_version', 'unsupported bound policy')
+        is_legacy_policy = policy['schema_version'] == 'w003-export-policy/1'
         supported: dict[str, object] = {
-            'schema_version': 'w003-export-policy/1', 'relative_path_base': 'site_config.yaml parent',
+            'relative_path_base': 'site_config.yaml parent',
             'object_path_template': prefix + '{name}', 'manifest_path_template': prefix + 'manifest.json',
-            'path_token_policy': 'ASCII [A-Za-z0-9_-]+ opaque identifiers; name from required_artifacts; reject traversal or preexisting final object',
-            'publish': 'complete immutable required core set then manifest; staging is not a manifest',
             'overwrite': 'reject_existing_final_objects', 'optional_artifacts': (),
-            'hash': 'SHA-256 over actual written bytes, distinct from semantic comparison',
             'rounding': 'forbidden',
-            'representability': 'each coordinate divided by chosen tick must be integer and in signed 32-bit range',
         }
+        if is_legacy_policy:
+            supported.update({
+                'path_token_policy': 'ASCII [A-Za-z0-9_-]+ opaque identifiers; name from required_artifacts; reject traversal or preexisting final object',
+                'publish': 'complete immutable required core set then manifest; staging is not a manifest',
+                'hash': 'SHA-256 over actual written bytes, distinct from semantic comparison',
+                'representability': 'each coordinate divided by chosen tick must be integer and in signed 32-bit range',
+            })
+        else:
+            for prose_key in ('path_token_policy', 'publish', 'hash', 'representability'):
+                if type(policy.get(prose_key)) is not str or not str(policy.get(prose_key)).strip():
+                    raise ExportError('UnsupportedExportPolicy', source + '/' + prose_key, 'unsupported bound policy')
         for key, expected in supported.items():
             if policy[key] != expected:
                 raise ExportError('UnsupportedExportPolicy', source + '/' + key, 'unsupported bound policy')

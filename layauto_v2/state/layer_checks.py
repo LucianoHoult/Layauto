@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from fractions import Fraction
 from types import MappingProxyType
 from typing import NamedTuple
 
@@ -73,31 +74,52 @@ def _drawn_issues(expected: list[DrawnSignature], records: list[DrawnRecord]) ->
     return (*missing, *extra)
 
 
-def _frame_rule(rules: EvidenceRecord) -> tuple[SourceRef, tuple[EvidenceIssue, ...]]:
+def _frame_rule(rules: EvidenceRecord) -> tuple[SourceRef, tuple[EvidenceIssue, ...], int | Fraction]:
+    from fractions import Fraction
+    from layauto_v2.domain.tech_roles import exact_nm, rule_evaluator_family
     for i, value in enumerate(sequence(rules.payload['rules'])):
         rule = mapping(value)
-        if rule['id'] == 'T01.frame':
+        ev = str(rule.get('exact_evaluator_ref', ''))
+        if rule.get('id') == 'T01.frame' or rule_evaluator_family(ev) == 'frame_containment':
             ref = replace(rules.sources[0], field=f'/rules/{i}')
-            issues = tuple(EvidenceIssue('unsupported', 'UnsupportedFrameRule', 'unsupported T01.frame field',
-                                         replace(ref, field=f'/rules/{i}/{key}'))
-                           for key, expected in _FRAME_RULE.items() if rule[key] != expected)
-            return ref, issues
+            if rule.get('schema_version') == 'w003-toy-rule/1':
+                issues = tuple(EvidenceIssue('unsupported', 'UnsupportedFrameRule', 'unsupported T01.frame field',
+                                             replace(ref, field=f'/rules/{i}/{key}'))
+                               for key, expected in _FRAME_RULE.items() if rule.get(key) != expected)
+                return ref, issues, 0
+            issues_list: list[EvidenceIssue] = []
+            for key, expected in (('unit', 'nm'), ('relation_basis', 'geometry_only'),
+                                  ('required_relation_assurance', 'none'),
+                                  ('missing_context_policy', 'reject_indeterminate'), ('required', True)):
+                if rule.get(key) != expected:
+                    issues_list.append(EvidenceIssue('unsupported', 'UnsupportedFrameRule', 'unsupported frame rule field',
+                                                     replace(ref, field=f'/rules/{i}/{key}')))
+            margin_nm: int | Fraction = 0
+            try:
+                margin_nm = exact_nm(mapping(rule['parameters'])['margin_nm'])
+                if margin_nm < 0:
+                    raise ValueError('negative margin')
+            except (KeyError, ValueError):
+                issues_list.append(EvidenceIssue('unsupported', 'UnsupportedFrameRule', 'invalid frame margin_nm',
+                                                 replace(ref, field=f'/rules/{i}/parameters/margin_nm')))
+            return ref, tuple(issues_list), margin_nm
     ref = replace(rules.sources[0], field='/rules')
-    return ref, (EvidenceIssue('config', 'MissingFrameRule', 'T01.frame is required', ref),)
+    return ref, (EvidenceIssue('config', 'MissingFrameRule', 'frame containment rule is required', ref),), 0
 
 
 def _bound_frame(layout: LayoutDraft, expected: dict[str, list[DrawnSignature]],
                  records: dict[str, list[DrawnRecord]]) -> tuple[DrawnRecord | None, tuple[EvidenceIssue, ...]]:
-    # T01.frame/1 names the sole BOUNDARY. A different enclosing polygon is insufficient.
+    is_legacy = layout.drawn.payload.get('schema_version') == 'w004-tech-owner/2'
     roles = [p for p in layout.policies if p.declaration['role'] == 'boundary']
-    if len(roles) != 1 or roles[0].name != 'BOUNDARY':
+    if len(roles) != 1 or (is_legacy and roles[0].name != 'BOUNDARY'):
         ref = replace(layout.drawn.sources[0], field='/layers')
-        return None, (EvidenceIssue('binding', 'FrameRoleMismatch', 'expected one BOUNDARY role', ref),)
-    captured, actual = expected['BOUNDARY'], records['BOUNDARY']
+        return None, (EvidenceIssue('binding', 'FrameRoleMismatch', 'expected one boundary role', ref),)
+    frame_layer = roles[0].name
+    captured, actual = expected[frame_layer], records[frame_layer]
     if len(captured) == len(actual) == 1 and captured[0] == DrawnSignature.from_record(actual[0]):
         return actual[0], ()
     ref = captured[0].source if captured else layout.gds.sources[0]
-    return None, (EvidenceIssue('binding', 'FrameBindingMismatch', 'expected the sole captured BOUNDARY', ref),)
+    return None, (EvidenceIssue('binding', 'FrameBindingMismatch', f'expected the sole captured {frame_layer}', ref),)
 
 
 def _projection_issues(row: LayerInitialization) -> tuple[EvidenceIssue, ...]:
@@ -152,6 +174,7 @@ class LayerInitializationChecks:
     frame_rule: SourceRef = field(init=False)
 
     def __post_init__(self) -> None:
+        from fractions import Fraction
         state = self.candidate
         if not isinstance(state, ProposedInitialState):
             raise TypeError('layer checks require a W021 candidate')
@@ -160,8 +183,19 @@ class LayerInitializationChecks:
         comparator = replace(layout.formats.sources[0], field='/geometry_capability/comparator')
         physical = state.connectivity.binding.physical
         operator = replace(physical.sources[0], field='/operators/lifecycle~11')
+        lifecycle_op = mapping(physical.payload['operators']).get('lifecycle/1')
+        is_legacy_phys = physical.payload.get('schema_version') == 'w004-tech-owner/2'
+        lifecycle_ok = (
+            lifecycle_op == LIFECYCLE_OPERATOR
+            if is_legacy_phys
+            else (isinstance(lifecycle_op, str) and bool(lifecycle_op.strip())) or (
+                isinstance(lifecycle_op, FrozenMap)
+                and lifecycle_op.get('preserve_drawn_signatures') is True
+                and lifecycle_op.get('frame_static_binds_frame') is True
+            )
+        )
         lifecycle_issues: tuple[EvidenceIssue, ...] = ()
-        if mapping(physical.payload['operators']).get('lifecycle/1') != LIFECYCLE_OPERATOR:
+        if not lifecycle_ok:
             lifecycle_issues = (EvidenceIssue('unsupported', 'UnsupportedLifecycleOperator',
                                               'unsupported lifecycle/1 semantics', operator),)
         # The W005 owner schema requires lifecycle/1 in required_operator_refs.
@@ -170,7 +204,8 @@ class LayerInitializationChecks:
         for record in layout.records:
             actual[record.layer].append(record)
         frame, binding_issues = _bound_frame(layout, expected, actual)
-        rule, rule_issues = _frame_rule(state.rules)
+        rule, rule_issues, margin_nm = _frame_rule(state.rules)
+        margin_ticks = Fraction(margin_nm) / layout.units.canonical_tick_nm
         checked = {}
         for name, row in state.layers.items():
             policy = row.policy
@@ -180,9 +215,17 @@ class LayerInitializationChecks:
                                             replace(policy.source, field=f'{policy.source.field}/lifecycle')),)
             frame_issues = binding_issues + rule_issues
             if frame is not None and not rule_issues:
-                frame_issues += tuple(EvidenceIssue('binding', 'OutsideFrame', 'drawn record exceeds T01.frame',
-                                                    record.source) for record in actual[name]
-                                      if frame.rect.intersection(record.rect) != record.rect)
+                outside: list[EvidenceIssue] = []
+                for record in actual[name]:
+                    if record.id == frame.id:
+                        continue
+                    r = record.rect
+                    f = frame.rect
+                    if (r.x0 < f.x0 + margin_ticks or r.y0 < f.y0 + margin_ticks
+                            or r.x1 > f.x1 - margin_ticks or r.y1 > f.y1 - margin_ticks):
+                        outside.append(EvidenceIssue('binding', 'OutsideFrame', 'drawn record exceeds frame containment',
+                                                     record.source))
+                frame_issues += tuple(outside)
             # W018 takes exact disjoint intersections per source. W021 checked their
             # summed areas for every drawn record and every effective region piece.
             checked[name] = LayerCheck(row, tuple(s.source for s in expected[name]),

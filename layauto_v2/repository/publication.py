@@ -457,8 +457,29 @@ class PublicationRepository:
             raise RepositoryConflict('BindingConflict', 'rule invocation and planning bind different publications')
         if rules.issues:
             return
+        from layauto_v2.domain.tech_roles import rule_evaluator_family
         ids = tuple(row.get('id') for row in rules.checks)
-        if (len(ids) != len(REQUIRED_M1_RULES) or any(name not in ids for name in REQUIRED_M1_RULES)
+        is_generic = any(
+            isinstance((decl := row.get('declaration')), FrozenMap)
+            and decl.get('schema_version') == 'layauto-rule/1'
+            for row in rules.checks
+        )
+        if is_generic:
+            if (not ids or len(set(ids)) != len(ids)
+                    or any(row.get('status') != 'pass' for row in rules.checks)):
+                raise RepositoryConflict('ResultConflict', 'clean assessment requires a pass from each required rule')
+            families = {
+                rule_evaluator_family(decl.get('exact_evaluator_ref'))
+                for row in rules.checks
+                if isinstance((decl := row.get('declaration')), FrozenMap)
+            }
+            required_families = {
+                'frame_containment', 'fin_grid', 'device_recognition', 'body_context',
+                'connector_enclosure', 'terminal_graph', 'no_change_lifecycle', 'annotation_coverage',
+            }
+            if not required_families <= families or not ({'effective_spacing', 'raw_spacing'} & families):
+                raise RepositoryConflict('ResultConflict', 'clean assessment requires a pass from each required rule')
+        elif (len(ids) != len(REQUIRED_M1_RULES) or any(name not in ids for name in REQUIRED_M1_RULES)
                 or any(row.get('status') != 'pass' for row in rules.checks)):
             raise RepositoryConflict('ResultConflict', 'clean assessment requires a pass from each required rule')
 

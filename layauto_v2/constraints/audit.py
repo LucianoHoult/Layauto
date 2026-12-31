@@ -63,15 +63,19 @@ def _issue(check: RuleCheck) -> AuditIssue | None:
 
 def _spacing_pair_issues(check: RuleCheck) -> Iterator[AuditIssue]:
     """Match nearest-piece witnesses to the bound drawn objects or effective regions."""
+    from layauto_v2.domain.tech_roles import rule_evaluator_family
     rule = check.rule
-    if rule.id not in (LI_SPACING, M1_SPACING):
+    family = rule_evaluator_family(rule.declaration.get('exact_evaluator_ref')) if isinstance(rule, RuleRecord) else None
+    is_effective = rule.id == LI_SPACING or family == 'effective_spacing'
+    is_raw = rule.id == M1_SPACING or family == 'raw_spacing'
+    if not (is_effective or is_raw):
         return
 
     members: dict[ShapeWitness, str] = {}
     objects: dict[str, ShapeWitness] = {}
     for pieces in check.operands:
         for piece in pieces:
-            object_id = piece.region_id if rule.id == LI_SPACING else piece.record_id
+            object_id = piece.region_id if is_effective else piece.record_id
             if object_id is None:
                 yield AuditIssue('UnboundSpacingOperand', f'{rule.id}: {piece.record_id} has no effective region',
                                  (rule.source, piece.source))
@@ -110,6 +114,11 @@ def freeze_rule_audit(binding: AuditBinding, report: RuleReport) -> RuleAudit:
     issues = []
     catalog = replace(report.catalog.source, field='/rules')
     declarations = {rule.id: rule for rule in report.catalog.rules}
+    is_generic = report.catalog.schema_version == 'layauto-tech-owner/1'
+    expected_rule_ids: tuple[str, ...] = (
+        tuple(rule.id for rule in report.catalog.rules) if is_generic else REQUIRED_M1_RULES
+    )
+    expected_set = set(expected_rule_ids)
     for check in report.checks:
         issue = _issue(check)
         if issue is not None:
@@ -120,10 +129,10 @@ def freeze_rule_audit(binding: AuditBinding, report: RuleReport) -> RuleAudit:
         if rule != expected:
             issues.append(AuditIssue('RuleDeclarationMismatch', f'{rule.id}: row differs from its catalog declaration',
                                      (rule.source, expected.source)))
-        if rule.id not in REQUIRED_M1_RULES:
+        if rule.id not in expected_set:
             issues.append(AuditIssue('UnexpectedRuleResult', f'{rule.id} is outside the bound M1 rule package',
                                      (rule.source,)))
-    for rule_id in REQUIRED_M1_RULES:
+    for rule_id in expected_rule_ids:
         if counts[rule_id] != 1:
             issues.append(AuditIssue('IncompleteRuleReport', f'{rule_id}: expected one result, found {counts[rule_id]}',
                                      (catalog,)))

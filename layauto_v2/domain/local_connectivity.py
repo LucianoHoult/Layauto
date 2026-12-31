@@ -123,9 +123,18 @@ class LocalContactBinding:
 
     @property
     def consumed(self) -> FrozenMap:
+        from .tech_roles import find_rule_by_family, resolve_tech_roles
+        try:
+            roles = resolve_tech_roles(self.drawn.payload)
+            _, enc_rule = find_rule_by_family(self.rules.payload, 'connector_enclosure')
+            local_rule = enc_rule['exact_evaluator_ref']
+            pairs = roles.local_connector_pairs
+        except (KeyError, ValueError):
+            pairs = CONNECTOR_PAIRS
+            local_rule = 'w004-toy-predicate/T05.contact_enclosure/2'
         return FrozenMap({'physical_operators': CONSUMED_PHYSICAL,
-                          'local_connector_pairs': CONNECTOR_PAIRS,
-                          'local_rule': 'w004-toy-predicate/T05.contact_enclosure/2'})
+                          'local_connector_pairs': pairs,
+                          'local_rule': local_rule})
 
     def to_value(self) -> FrozenMap:
         return FrozenMap({'schema': self.schema_version, 'physical': evidence_value(self.physical),
@@ -143,8 +152,7 @@ class ContactNode:
 
     def __post_init__(self) -> None:
         _version(self.schema_version)
-        if type(self.layer) is not str or self.layer not in CONDUCTOR_LAYERS:
-            raise ValueError('unsupported local conductor layer')
+        _text(self.layer)
         if type(self.region) is not ExactRegion:
             raise ValueError('contact node requires one exact independent region')
         validate_closed_graph(self.region, LOCAL_TYPES)
@@ -215,13 +223,12 @@ class EnclosureSide:
             raise ValueError('enclosure side requires connector record identity')
         local_ref(self.node_ref, 'node')
         local_ref(self.binding_ref, 'operators')
-        if type(self.layer) is not str or self.layer not in CONDUCTOR_LAYERS:
-            raise ValueError('unsupported enclosure side layer')
+        _text(self.layer)
         if type(self.margin_ticks) is not Fraction:
-            raise ValueError('enclosure margin requires a positive exact Fraction')
+            raise ValueError('enclosure margin requires a nonnegative exact Fraction')
         validate_closed_graph(self.margin_ticks)
-        if self.margin_ticks <= 0:
-            raise ValueError('enclosure margin requires a positive exact Fraction')
+        if self.margin_ticks < 0:
+            raise ValueError('enclosure margin requires a nonnegative exact Fraction')
         if type(self.status) is not str or self.status not in ('pass', 'violation'):
             raise ValueError('invalid local enclosure status')
         validate_closed_graph(self, LOCAL_TYPES)

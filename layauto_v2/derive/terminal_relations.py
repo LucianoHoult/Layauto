@@ -97,8 +97,12 @@ def _require(local: LocalConnectivityDraft, source: SemanticCircuitDraft,
     selected = next((cell for cell in source.cells if cell.id == source.selected_cell), None)
     if selected is None:
         raise ValueError('terminal source has no selected cell')
+    models = mapping(local.binding.physical.payload['models'])
     for device in selected.devices:
-        if tuple(terminal.role for terminal in device.terminals) != ROLES:
+        model = models.get(device.model)
+        expected_order = tuple(str(r) for r in sequence(mapping(model)['terminal_order'])) if isinstance(model, FrozenMap) else ROLES
+        actual_order = tuple(terminal.role for terminal in device.terminals)
+        if actual_order != expected_order or set(actual_order) != set(ROLES):
             raise problem(device.terminals[0].source if device.terminals else source.preservation.sources[0],
                           '/source_admission/terminal_order',
                           'source device must retain exactly one ordered D/G/S/B terminal',

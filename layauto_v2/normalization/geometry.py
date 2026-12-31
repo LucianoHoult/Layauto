@@ -10,7 +10,7 @@ from typing import Literal
 
 from layauto_v2.domain.codec import canonical_bytes
 from layauto_v2.domain.evidence import EvidenceRecord, SourceRef
-from layauto_v2.domain.geometry import GEOMETRY_COMPARATOR, evidence_value, mapping
+from layauto_v2.domain.geometry import GEOMETRY_COMPARATOR, SUPPORTED_GEOMETRY_COMPARATORS, evidence_value, mapping
 from layauto_v2.domain.results import EvidenceIssue
 from layauto_v2.state.layout_store import LayoutDraft, build_layout
 from layauto_v2.state.coordinate import BasePartition, build_partition
@@ -30,7 +30,9 @@ def _evidence(input: GeometryInput) -> tuple[EvidenceRecord, EvidenceRecord, Evi
 def _problem(input: GeometryInput) -> EvidenceIssue | None:
     formats = mapping(mapping(input.value['tech'])['formats'])
     capability = mapping(formats['geometry_capability'])
-    if capability['comparator'] != GEOMETRY_COMPARATOR:
+    is_legacy = capability.get('id') == 'flat_boundary_rectangles/1'
+    if (is_legacy and capability['comparator'] != GEOMETRY_COMPARATOR) or (
+            capability['comparator'] not in SUPPORTED_GEOMETRY_COMPARATORS):
         reference = _evidence(input)[2].sources[0]
         return EvidenceIssue('unsupported', 'UnsupportedGeometryComparator',
                              'selected geometry comparator is not implemented',

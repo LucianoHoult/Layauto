@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from fractions import Fraction
 from typing import Literal, cast
 
 from layauto_v2.domain.codec import FrozenMap
@@ -28,7 +29,7 @@ class ProjectionConfigError(ValueError):
 
 
 def _edge_axis(spec: FrozenMap, origin_nm: int, dimension: int, units: UnitBinding) -> EdgeAxis:
-    if origin_nm % units.canonical_tick_nm:
+    if (Fraction(origin_nm) / units.canonical_tick_nm).denominator != 1:
         raise SchemaError(f'/coordinate_projection/frame_origin_nm/{dimension}',
                           'cell grid origin is not exactly representable in canonical DBU')
     start = units.nm_to_canonical(origin_nm) + integer(spec['offset_dbu'])

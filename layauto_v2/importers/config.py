@@ -12,6 +12,7 @@ from yaml.scanner import ScannerError
 
 from layauto_v2.domain.codec import FrozenMap, freeze_map
 from layauto_v2.domain.evidence import SourceFile
+from layauto_v2.domain.profile_dialects import GLOBAL_MAX_JSON_DEPTH, GLOBAL_MAX_TEXT_BYTES
 from layauto_v2.domain.results import InputError
 from layauto_v2.tech.schema import SchemaError, validate_payload, validate_tech_payload
 
@@ -37,13 +38,18 @@ class _SafeLoader(yaml.SafeLoader):
 
 
 def load_document(source: SourceFile, *, max_bytes: int = MAX_TEXT_BYTES,
-                  max_depth: int = MAX_DEPTH) -> FrozenMap:
+                  max_depth: int = MAX_DEPTH, allow_extended_ceiling: bool = False) -> FrozenMap:
     """Read no filesystem; parse these bytes once with exact scalar semantics.
 
     Bytes include whitespace/newlines. Only mappings/sequences add depth; the
     root container has depth one. Aliases and merge keys are outside the subset.
     """
-    if type(max_bytes) is not int or not 0 < max_bytes <= MAX_TEXT_BYTES or type(max_depth) is not int or not 0 < max_depth <= MAX_DEPTH:
+    bytes_ceiling = GLOBAL_MAX_TEXT_BYTES if allow_extended_ceiling else MAX_TEXT_BYTES
+    depth_ceiling = GLOBAL_MAX_JSON_DEPTH if allow_extended_ceiling else MAX_DEPTH
+    if (type(max_bytes) is not int or not 0 < max_bytes <= bytes_ceiling
+            or type(max_depth) is not int or not 0 < max_depth <= depth_ceiling):
+        if allow_extended_ceiling:
+            raise InputError('config', 'InvalidLimit', 'limits exceed global safe ceiling', source.ref())
         raise ValueError('limits must tighten the layauto-input/1 bootstrap ceiling')
     if len(source.data) > max_bytes:
         raise InputError('config', 'SizeLimitExceeded', f'text exceeds {max_bytes} bytes', source.ref())

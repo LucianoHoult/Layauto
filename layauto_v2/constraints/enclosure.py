@@ -65,7 +65,7 @@ def _record_source(records: FrozenMap, key: str) -> SourceRef:
 
 
 def _local(context: ConstraintContext, rule: RuleRecord, pairs: dict[str, ConnectorPair],
-           threshold: int) -> Iterator[Observation]:
+           threshold: int | Fraction) -> Iterator[Observation]:
     geometry, scale = _geometry(context)
     graph = mapping(context.snapshot.state['connectivity'])
     records = mapping(geometry['records'])
@@ -73,7 +73,7 @@ def _local(context: ConstraintContext, rule: RuleRecord, pairs: dict[str, Connec
     edges = {text(edge['connector_id']): (key, edge) for key, item in mapping(graph['edges']).items()
              if (edge := mapping(item))['kind'] == 'connector'}
     audits = {(text(a['connector_id']), text(a['layer'])): a for a in map(mapping, sequence(graph['enclosure']))}
-    margin = Fraction(threshold, scale)
+    margin = Fraction(threshold) / scale
     for key, item in records.items():
         record = mapping(item)
         layer = text(record['layer'])
@@ -117,7 +117,7 @@ def _local(context: ConstraintContext, rule: RuleRecord, pairs: dict[str, Connec
 
 
 def _external(context: ConstraintContext, rule: RuleRecord, pairs: dict[str, ConnectorPair],
-              threshold: int) -> Iterator[Observation]:
+              threshold: int | Fraction) -> Iterator[Observation]:
     body = mapping(context.snapshot.state['body'])
     evidence = mapping(mapping(body['binding'])['body_evidence'])
     source = ref_from_location(mapping(sequence(evidence['sources'])[0]))
@@ -125,6 +125,8 @@ def _external(context: ConstraintContext, rule: RuleRecord, pairs: dict[str, Con
     shapes = {text(shape['id']): (shape, replace(source, field=f'/shapes/{i}'))
               for i, shape in enumerate(shape_rows)}
     audits = {text(tap['tap_id']): tap for tap in map(mapping, sequence(body['tap_audits']))}
+    op_ref = text(mapping(context.physical.payload['body_context_profile'])['operator_ref'])
+    op_field = '/operators/' + op_ref.replace('/', '~1')
     for key, (shape, tap_ref) in shapes.items():
         layer = text(shape['layer'])
         pair = pairs.get(layer)
@@ -151,14 +153,28 @@ def _external(context: ConstraintContext, rule: RuleRecord, pairs: dict[str, Con
                                'connector_bbox_nm': shape['bbox'], 'conductor_bbox_nm': conductor['bbox']})
             yield Observation('external_enclosure', (key, candidate_id), 'pass' if ok else 'violation', facts,
                               (tap_ref, conductor_ref, pair.source, rule.location('parameters/enclosure_nm'),
-                               replace(context.physical.sources[0], field='/operators/body_context~12')))
+                               replace(context.physical.sources[0], field=op_field)))
 
 
 def evaluate_enclosure(context: ConstraintContext, rule: RuleRecord) -> RuleCheck:
-    field = unsupported_enclosure_field(rule.declaration)
-    if field is not None:
-        raise RuleGap('UnsupportedRuleDeclaration', f'unsupported T05 {field}', rule.location(field))
-    threshold = integer(mapping(rule.declaration['parameters'])['enclosure_nm'])
+    from layauto_v2.domain.tech_roles import exact_nm, is_legacy_rule_evaluator
+    if is_legacy_rule_evaluator(rule.evaluator):
+        field = unsupported_enclosure_field(rule.declaration)
+        if field is not None:
+            raise RuleGap('UnsupportedRuleDeclaration', f'unsupported T05 {field}', rule.location(field))
+        threshold: int | Fraction = integer(mapping(rule.declaration['parameters'])['enclosure_nm'])
+    else:
+        for key, expected in (('unit', 'nm'), ('relation_basis', 'geometry_only'),
+                              ('required_relation_assurance', 'none'),
+                              ('missing_context_policy', 'reject_indeterminate'), ('required', True)):
+            if rule.declaration.get(key) != expected:
+                raise RuleGap('UnsupportedRuleDeclaration', f'unsupported connector_enclosure {key}', rule.location(key))
+        try:
+            threshold = exact_nm(mapping(rule.declaration['parameters'])['enclosure_nm'])
+            if threshold < 0:
+                raise ValueError('negative')
+        except (KeyError, ValueError) as exc:
+            raise RuleGap('UnsupportedRuleDeclaration', 'invalid connector enclosure_nm', rule.location('parameters/enclosure_nm')) from exc
     pairs = _pairs(context, rule)
     observations: list[Observation] = []
     for path, collect in (('/connectivity/enclosure', _local), ('/body/tap_audits', _external)):

@@ -13,7 +13,7 @@ from layauto_v2.domain.channel_identity import ChannelProblem, ChannelSeed
 from layauto_v2.domain.circuit import semantic_value
 from layauto_v2.domain.codec import FrozenMap, digest, Value
 from layauto_v2.domain.evidence import EvidenceRecord, SourceFile
-from layauto_v2.domain.geometry import GEOMETRY_COMPARATOR, mapping, sequence
+from layauto_v2.domain.geometry import GEOMETRY_COMPARATOR, SUPPORTED_GEOMETRY_COMPARATORS, mapping, sequence
 from layauto_v2.domain.net_annotation import NetEvidence, AnnotationProblem
 from layauto_v2.domain.regions import RegionProblem
 from layauto_v2.domain.local_connectivity import ContactProblem
@@ -72,7 +72,10 @@ def analyze_local(receipt: LocalAnalysisReceipt) -> LocalAnalysis:
             semantic_issues = (EvidenceIssue('binding' if issue.category == 'identity' else issue.category, issue.code, issue.message, issue.source),)
     try:
         formats = mapping(tech['formats'])
-        if mapping(formats['geometry_capability'])['comparator'] != GEOMETRY_COMPARATOR:
+        cap = mapping(formats['geometry_capability'])
+        is_legacy_cap = cap.get('id') == 'flat_boundary_rectangles/1'
+        if (is_legacy_cap and cap['comparator'] != GEOMETRY_COMPARATOR) or (
+                cap['comparator'] not in SUPPORTED_GEOMETRY_COMPARATORS):
             raise InputError('unsupported', 'UnsupportedGeometryComparator', 'selected comparator is not implemented', owner('formats').sources[0])
         layout = build_layout(records['gds'], owner('drawn'), owner('formats'))
         base = build_occupancy(build_partition(layout))
@@ -157,8 +160,10 @@ def selected_analysis(receipt: LocalAnalysisReceipt, local: LocalAnalysis, field
         if source.uri in {s.uri for s in evidence.captures}:
             raise InputError('binding', 'SelectedEvidenceRoleMismatch', 'external document aliases a local input role', source.ref())
         max_bytes, max_depth = cast(int, formats['max_bytes_per_text_file']), cast(int, formats['max_json_depth'])
+        tech_bundle = mapping(evidence.value['tech_bundle'])
+        is_generic_tech = tech_bundle.get('schema_version') == 'layauto-tech-bundle/1'
         if field == 'manual_intent':
-            doc = _analysis_doc(source, 'analysis_manual', max_bytes, max_depth)
+            doc = _analysis_doc(source, 'analysis_manual', max_bytes, max_depth, allow_extended=is_generic_tech)
             _binding(files, mapping(doc['source_layout']), gds, source, '/source_layout', 'ManualSourceBindingMismatch')
             _binding(files, mapping(doc['source_netlist']), netlist, source, '/source_netlist', 'ManualSourceBindingMismatch')
             if local.source is None or doc['cell'] != local.source.selected_cell.name:
@@ -184,8 +189,9 @@ def selected_analysis(receipt: LocalAnalysisReceipt, local: LocalAnalysis, field
                                 ('', '/device', '/role', '/expected_supply_label'))
             return SelectedAnalysis('declared', selection, doc,
                 evidence_refs=(source.ref(),) + tuple(source.ref(field=pointer) for pointer in pointers), scope=scope)
-        body = _doc(source, 'body', max_bytes, max_depth)
-        _body(body, source, files, gds, cast(str, mapping(evidence.value['gds'])['top']), tech)
+        body = _doc(source, 'body', max_bytes, max_depth, allow_extended=is_generic_tech)
+        _body(body, source, files, gds, cast(str, mapping(evidence.value['gds'])['top']), tech,
+              site=config, tech_bundle=tech_bundle, header=mapping(evidence.value['header']))
         if any(local.facets[n].value is None for n in ('channel_fin', 'annotation')):
             return SelectedAnalysis('not_evaluated', selection, body, evidence_refs=(source.ref(),),
                 dependencies=('channel_fin', 'annotation'), scope=scope)

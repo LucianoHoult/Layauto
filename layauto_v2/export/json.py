@@ -96,8 +96,16 @@ def encode_layout(snapshot: BaselineSnapshot, record: Stage5RunRecord, closure_r
     """Serialize every frozen state owner; keep externally supported body paths in their scope."""
     _check_state(snapshot.state)
     _required_map(lifecycle_check, '/lifecycle', ('id', 'status', 'source', 'observations'))
-    if lifecycle_check['id'] != LIFECYCLE or lifecycle_check['status'] != 'pass':
-        raise ExportError('MissingLayoutFact', '/lifecycle', 'expected the passing bound T09 check')
+    is_lifecycle = lifecycle_check['id'] == LIFECYCLE
+    if not is_lifecycle:
+        from layauto_v2.domain.tech_roles import rule_evaluator_family
+        decl = lifecycle_check.get('declaration')
+        if isinstance(decl, FrozenMap) and rule_evaluator_family(decl.get('exact_evaluator_ref')) == 'no_change_lifecycle':
+            is_lifecycle = True
+        elif 'evaluator_ref' in lifecycle_check and rule_evaluator_family(str(lifecycle_check['evaluator_ref'])) == 'no_change_lifecycle':
+            is_lifecycle = True
+    if not is_lifecycle or lifecycle_check['status'] != 'pass':
+        raise ExportError('MissingLayoutFact', '/lifecycle', 'expected the passing bound lifecycle check')
     linkage = {
         'run_id': record.run_id,
         'snapshot_run_id': snapshot.run_id,

@@ -60,11 +60,12 @@ def _verify(parse: ParseResult) -> None:
             fail(source, field, 'captured bytes differ from accepted ' + field + ' evidence')
 
     def document(source: SourceFile, kind: str, *, max_bytes: int = 1_000_000,
-                 max_depth: int = 32) -> FrozenMap:
+                 max_depth: int = 32, allow_extended: bool = False) -> FrozenMap:
         # Deliberately catch only the decoder's expected failure. Unexpected
         # ValueError/TypeError/KeyError and process interrupts retain identity.
         try:
-            doc = load_document(source, max_bytes=max_bytes, max_depth=max_depth)
+            doc = load_document(source, max_bytes=max_bytes, max_depth=max_depth,
+                                allow_extended_ceiling=allow_extended)
             validate_document(doc, kind, source)
         except InputError as exc:
             raise GeometryInputError(exc.issue, parse.completed) from exc
@@ -85,10 +86,14 @@ def _verify(parse: ParseResult) -> None:
         if sha is not None and sha != actual.sha256:
             fail(owner, field, 'declared hash differs from the selected source role')
 
+    from layauto_v2.domain.profile_dialects import (
+        GLOBAL_MAX_JSON_DEPTH, GLOBAL_MAX_TEXT_BYTES, HonestyError, validate_evidence_honesty,
+    )
     site_source = capture('config', 0, 1)
     bundle_source = capture('tech', 0, 7)
-    site = document(site_source, 'site')
-    bundle = document(bundle_source, 'tech')
+    site = document(site_source, 'site', max_bytes=GLOBAL_MAX_TEXT_BYTES, max_depth=GLOBAL_MAX_JSON_DEPTH, allow_extended=True)
+    bundle = document(bundle_source, 'tech', max_bytes=GLOBAL_MAX_TEXT_BYTES, max_depth=GLOBAL_MAX_JSON_DEPTH, allow_extended=True)
+    is_generic_tech = bundle['schema_version'] == 'layauto-tech-bundle/1'
     same(site, value['config'], site_source, '/config')
     same(bundle, value['tech_bundle'], bundle_source, '/tech_bundle')
     selected(site['tech_ref'], bundle_source, site_source, '/tech_ref', first_acquisition=True)
@@ -98,7 +103,7 @@ def _verify(parse: ParseResult) -> None:
     owners = cast(FrozenMap, bundle['owners'])
     tech_docs: dict[str, object] = {}
     for name, source in owner_sources.items():
-        doc = document(source, name)
+        doc = document(source, name, max_bytes=GLOBAL_MAX_TEXT_BYTES, max_depth=GLOBAL_MAX_JSON_DEPTH, allow_extended=True)
         declaration = cast(FrozenMap, owners[name])
         selected(declaration['path'], source, bundle_source, '/owners/' + name + '/path', first_acquisition=True)
         if set(cast(tuple[str, ...], declaration['keys'])) != set(doc) - {'schema_version'}:
@@ -117,7 +122,7 @@ def _verify(parse: ParseResult) -> None:
     bootstrap = ((site_source, 'site'), (bundle_source, 'tech')) + tuple(
         (source, name) for name, source in owner_sources.items())
     for source, kind in bootstrap:
-        document(source, kind, max_bytes=max_bytes, max_depth=max_depth)
+        document(source, kind, max_bytes=max_bytes, max_depth=max_depth, allow_extended=is_generic_tech)
 
     inputs = cast(FrozenMap, site['inputs'])
     input_sources = {kind: capture(kind, 0, 1) for kind in ('gds', 'source_cdl', 'target_cdl', 'header')}
@@ -135,15 +140,17 @@ def _verify(parse: ParseResult) -> None:
         selected(inputs[key], source, site_source, '/inputs/' + key, first_acquisition=first)
 
     policy_sources = {kind: capture('policies', index, 3) for index, kind in enumerate(_POLICIES)}
+    policy_docs: dict[str, FrozenMap] = {}
     for kind, source in policy_sources.items():
-        policy = document(source, kind, max_bytes=max_bytes, max_depth=max_depth)
+        policy = document(source, kind, max_bytes=max_bytes, max_depth=max_depth, allow_extended=is_generic_tech)
+        policy_docs[kind] = policy
         same(policy, cast(FrozenMap, value['policies'])[kind], source, '/' + kind)
         key = 'limitation_ref' if kind == 'limitations' else kind + '_ref'
         selected(site[key], source, site_source, '/' + key, first_acquisition=True)
 
     header_source = input_sources['header']
-    header = document(header_source, 'header', max_bytes=max_bytes, max_depth=max_depth)
-    body = document(body_source, 'body', max_bytes=max_bytes, max_depth=max_depth)
+    header = document(header_source, 'header', max_bytes=max_bytes, max_depth=max_depth, allow_extended=is_generic_tech)
+    body = document(body_source, 'body', max_bytes=max_bytes, max_depth=max_depth, allow_extended=is_generic_tech)
     same(header, value['header'], header_source, '/header')
     same(body, value['body'], body_source, '/body')
     for role, source in (('layout', gds_source), ('source_netlist', input_sources['source_cdl']),
@@ -173,15 +180,24 @@ def _verify(parse: ParseResult) -> None:
         fail(body_source, '/top', 'body context top differs from captured GDS')
     profile = cast(FrozenMap, cast(FrozenMap, tech['physical'])['body_context_profile'])
     for field, expected in (('profile_ref', profile['id']), ('operator_ref', profile['operator_ref']),
-                            ('classification', 'synthetic'), ('read_only', True), ('exported', False),
-                            ('production_matched_body_evidence', False),
                             ('coordinate_frame', 'source local frame; identity transform')):
         if body[field] != expected:
             fail(body_source, '/' + field, 'body context scope/profile differs from selected input contract')
-    if body['lvs_status'] not in ('not_run', 'unknown'):
-        fail(body_source, '/lvs_status', 'body context cannot claim matched production evidence')
+    try:
+        validate_evidence_honesty(
+            site=site,
+            tech_bundle=bundle,
+            header=header,
+            limitations=policy_docs['limitations'],
+            body=body,
+            tech=tech,
+        )
+    except HonestyError as exc:
+        fail(body_source, exc.field, str(exc))
     unit = cast(FrozenMap, body['unit'])
-    if unit['name'] != 'nm' or rational(unit['metres_per_tick']) != rational(contract['nominal_tick_m']):
+    is_legacy_body = body.get('schema_version') == 'w004-synthetic-tapcell-context/2'
+    valid_unit_name = unit['name'] == 'nm' if is_legacy_body else unit['name'] in ('nm', 'canonical_tick')
+    if not valid_unit_name or rational(unit['metres_per_tick']) != rational(contract['nominal_tick_m']):
         fail(body_source, '/unit', 'body context unit differs from selected nominal GDS unit')
 
 

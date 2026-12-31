@@ -9,8 +9,9 @@ from itertools import combinations, product
 from layauto_v2.derive.channel_identity import CONSUMED_PROFILE
 from layauto_v2.domain.codec import FrozenMap
 from layauto_v2.domain.evidence import SourceRef
-from layauto_v2.domain.geometry import integer, mapping, sequence, text
+from layauto_v2.domain.geometry import Rect, integer, mapping, sequence, text
 from layauto_v2.domain.source_location import ref_from_location
+from layauto_v2.domain.tech_roles import is_legacy_rule_evaluator
 from layauto_v2.tech.rules import RuleRecord
 from .drc_context import ConstraintContext
 from .operands import _at, _geometry, _rect
@@ -97,15 +98,28 @@ def recognition_observations(ctx: ConstraintContext) -> tuple[Observation, ...]:
     Planning and T03 consume these operands independently of the rule declaration.
     """
     physical = ctx.physical
+    is_legacy = physical.payload.get('schema_version') == 'w004-tech-owner/2'
     profile = mapping(physical.payload['fin_count_profile'])
     extraction = mapping(physical.payload['device_extraction_contract'])
-    for key, expected in CONSUMED_PROFILE.items():
-        if profile.get(key) != expected:
-            raise RuleGap('UnsupportedRecognitionProfile', key,
-                          replace(physical.sources[0], field='/fin_count_profile/' + key))
+    if is_legacy:
+        for key, expected in CONSUMED_PROFILE.items():
+            if profile.get(key) != expected:
+                raise RuleGap('UnsupportedRecognitionProfile', key,
+                              replace(physical.sources[0], field='/fin_count_profile/' + key))
+    else:
+        if profile.get('id') not in ('toy_fin_crossing/1', 'static_fin_crossing/1'):
+            raise RuleGap('UnsupportedRecognitionProfile', 'id',
+                          replace(physical.sources[0], field='/fin_count_profile/id'))
+        for key, expected in (('fin_representation', 'explicit_static_fin_plus_active_window'),
+                              ('finger_count_required', 1), ('multiplicity_required', 1)):
+            if profile.get(key) != expected:
+                raise RuleGap('UnsupportedRecognitionProfile', key,
+                              replace(physical.sources[0], field='/fin_count_profile/' + key))
     if extraction['cardinality'] != 'one_to_one' or extraction['device_reduction'] != 'forbidden':
         raise RuleGap('UnsupportedExtractionContract', 'expected one-to-one attribution without reduction',
                       replace(physical.sources[0], field='/device_extraction_contract'))
+    sd_axis = str(extraction.get('sd_split_axis', 'x_left_s_right_d'))
+    fin_axis = str(profile.get('fin_axis', 'horizontal'))
     geometry, scale = _geometry(ctx)
     with _at(ctx, '/channels'):
         state = ctx.snapshot.state
@@ -113,8 +127,22 @@ def recognition_observations(ctx: ConstraintContext) -> tuple[Observation, ...]:
         gate_layers = _declared_layers(ctx, 'gate')
         active_layers = _declared_layers(ctx, 'diffusion')
         actives = {key for key, row in drawn.items() if row['layer'] in active_layers}
-        gates = {key: _rect(row['rect']) for key, row in drawn.items() if row['layer'] in gate_layers}
-        regions = {key: mapping(row) for key, row in mapping(geometry['regions']).items()
+        # Support cut-targeted gate layers (e.g., GCUT splitting GATE) by reading effective regions when present.
+        effective_by_record = mapping(geometry['effective_by_record'])
+        all_regions = mapping(geometry['regions'])
+        gate_pieces: list[tuple[str, Rect]] = []
+        for key, row in drawn.items():
+            if row['layer'] not in gate_layers:
+                continue
+            eff = effective_by_record.get(key)
+            if isinstance(eff, FrozenMap) and eff.get('operation') == 'cut':
+                for rid in sequence(eff['region_ids']):
+                    reg = mapping(all_regions[text(rid)])
+                    for rect_val in sequence(reg['rectangles']):
+                        gate_pieces.append((key, _rect(rect_val)))
+            else:
+                gate_pieces.append((key, _rect(row['rect'])))
+        regions = {key: mapping(row) for key, row in all_regions.items()
                    if mapping(row)['role'] == 'channel'}
         facts = mapping(state['channels'])
         joins = tuple(mapping(row['fields']) for row in _rows(facts['associations']))
@@ -143,17 +171,23 @@ def recognition_observations(ctx: ConstraintContext) -> tuple[Observation, ...]:
             active_id = text(region['owner_id'])
             active = _rect(drawn[active_id]['rect'])
             box, = (_rect(value) for value in sequence(region['rectangles']))
-            stripes = {key: rect for key, rect in gates.items() if rect.intersection(active) is not None}
-            unique = set(stripes.values())
-            full = (len(unique) == 1 and next(iter(unique)).intersection(active) == box
-                    and box.y0 == active.y0 and box.y1 == active.y1
-                    and active.x0 < box.x0 < box.x1 < active.x1)
-            gate_sources = tuple(_source(drawn[key]['source']) for key in stripes)
+            stripes_list = [(key, rect) for key, rect in gate_pieces if rect.intersection(active) is not None]
+            unique = {rect for _, rect in stripes_list}
+            if sd_axis == 'y_bottom_s_top_d':
+                full = (len(unique) == 1 and next(iter(unique)).intersection(active) == box
+                        and box.x0 == active.x0 and box.x1 == active.x1
+                        and active.y0 < box.y0 < box.y1 < active.y1)
+            else:
+                full = (len(unique) == 1 and next(iter(unique)).intersection(active) == box
+                        and box.y0 == active.y0 and box.y1 == active.y1
+                        and active.x0 < box.x0 < box.x1 < active.x1)
+            stripe_keys = tuple(dict.fromkeys(key for key, _ in stripes_list))
+            gate_sources = tuple(_source(drawn[key]['source']) for key in stripe_keys)
             sources = (_source(drawn[active_id]['source']), *gate_sources)
             identity_sources = tuple(source for seed in seeds if seed['schematic_instance'] == name
                                      for source in _field_sources(seed, 'schematic_instance', 'bbox_nm'))
-            result.append(_observation('channel_crossing', (name, channel, active_id, *stripes), full,
-                {'active': active.bounds, 'gate_rects': tuple(r.bounds for r in stripes.values()),
+            result.append(_observation('channel_crossing', (name, channel, active_id, *stripe_keys), full,
+                {'active': active.bounds, 'gate_rects': tuple(r.bounds for _, r in stripes_list),
                  'channel': box.bounds, 'seed_refs': tuple(_ref(row['fields']) for row in _rows(join['seed_refs']))},
                 *sources, *identity_sources))
             measure = measures[channel]
@@ -168,8 +202,9 @@ def recognition_observations(ctx: ConstraintContext) -> tuple[Observation, ...]:
             result.append(_observation('qualified_fins', (name, channel, *fin_ids), len(fins) == count,
                 {'qualified_count': count, 'fin_ids': fin_ids, 'widths_nm': tuple(f['width_nm'] for f in fins)},
                 *sources, *fin_sources))
+            ch_len_dbu = (box.y1 - box.y0) if fin_axis in ('vertical', 'x') else (box.x1 - box.x0)
             counts: dict[str, tuple[int | Fraction, ...]] = {
-                'fins_per_finger': (count,), 'channel_length': ((box.x1 - box.x0) * scale,),
+                'fins_per_finger': (count,), 'channel_length': (ch_len_dbu * scale,),
                 'fin_width': tuple(Fraction(f['width_nm']) for f in fins if isinstance(f['width_nm'], Fraction)),
                 'finger_count': (integer(profile['finger_count_required']),),
                 'multiplicity': (integer(profile['multiplicity_required']),),
@@ -213,7 +248,8 @@ def _net_evidence(ctx: ConstraintContext, refs: object) -> tuple[SourceRef, ...]
 
 
 def evaluate_body(ctx: ConstraintContext, rule: RuleRecord) -> RuleCheck:
-    threshold = integer(mapping(rule.declaration['parameters'])['active_enclosure_nm'])
+    from layauto_v2.domain.tech_roles import exact_nm
+    threshold = exact_nm(mapping(rule.declaration['parameters'])['active_enclosure_nm'])
     with _at(ctx, '/body'):
         body = _body(ctx)
         records = mapping(mapping(ctx.snapshot.state['geometry'])['records'])
@@ -341,9 +377,11 @@ def evaluate_terminals(ctx: ConstraintContext, rule: RuleRecord) -> RuleCheck:
             terminals = _rows(device['terminals'])
             roles = tuple(text(t['role']) for t in terminals)
             model = text(device['model'])
-            model_order = sequence(mapping(models[model])['terminal_order'])
+            model_order = tuple(text(v) for v in sequence(mapping(models[model])['terminal_order']))
             model_source = replace(ctx.physical.sources[0], field=f'/models/{model}/terminal_order')
-            result.append(_observation('terminal_order', (name,), roles == order == model_order,
+            order_ok = (roles == order == model_order if is_legacy_rule_evaluator(rule.evaluator)
+                        else roles == model_order and set(roles) == set(order))
+            result.append(_observation('terminal_order', (name,), order_ok,
                 {'observed_order': roles, 'declared_order': order, 'model_order': model_order},
                 model_source, *(_source(t['source']) for t in terminals)))
             for terminal in terminals:

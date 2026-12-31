@@ -39,10 +39,10 @@ def rational_cover(rectangles: tuple[RationalRect, ...]) -> tuple[RationalRect, 
     return tuple(sorted(result, key=lambda rect: rect.bounds))
 
 
-def channel_rectangle(channel: ExactRegion, tick_nm: int) -> RationalRect:
+def channel_rectangle(channel: ExactRegion, tick_nm: int | Fraction) -> RationalRect:
     if (type(channel) is not ExactRegion or channel.role != 'channel' or len(channel.rectangles) != 1
-            or type(tick_nm) is not int or tick_nm <= 0):
-        raise ValueError('toy localization requires one exact channel rectangle and positive DBU')
+            or type(tick_nm) not in (int, Fraction) or tick_nm <= 0):
+        raise ValueError('localization requires one exact channel rectangle and positive DBU')
     return RationalRect(*(Fraction(value * tick_nm) for value in channel.rectangles[0].bounds))
 
 
@@ -52,7 +52,7 @@ def seed_source(seed: ChannelSeed) -> SourceRef:
 
 
 def locate_channels(devices: tuple[Device, ...], channels: tuple[ExactRegion, ...],
-                    seeds: tuple[ChannelSeed, ...], tick_nm: int, binding_ref: ChannelRef,
+                    seeds: tuple[ChannelSeed, ...], tick_nm: int | Fraction, binding_ref: ChannelRef,
                     channel_sources: tuple[SourceRef, ...]
                     ) -> tuple[tuple[SeedLocation, ...], tuple[ChannelAssociation, ...], tuple[EvidenceIssue, ...]]:
     """Each seed must uniquely locate first; other seeds cannot disambiguate it."""

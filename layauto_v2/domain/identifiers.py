@@ -19,8 +19,8 @@ def _text(value: object, name: str) -> None:
 
 def _name(value: object) -> None:
     _text(value, 'semantic name')
-    if not isinstance(value, str) or re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', value) is None:
-        raise ValueError('name is outside toy_literal_cdl/1 identifiers')
+    if not isinstance(value, str) or re.fullmatch(r'[A-Za-z_$!][A-Za-z0-9_$!<>[\]/.-]*', value) is None:
+        raise ValueError('name is outside supported SPICE/CDL identifiers')
 
 
 @dataclass(frozen=True)
