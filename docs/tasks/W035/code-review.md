@@ -143,3 +143,98 @@
 1. 请 PM 审阅 **R4-01**（与架构 §2.4 之间的收敛路径 A / 路径 B）和 **R4-02**，确认 **R4-01** 采用路径 A（推荐，保留强防篡改且遵守 §2.4 零重建）或路径 B（显式收敛读回威胁边界）。
 2. 派发执行会话在同一分支 `codex/w035-body-rejection-phase` 上按 PM 决定整改 **R4-01** 与 **R4-02**，补齐 Probe 1A/1B/1C/5 正式回归测试，顺手同步非阻塞观察 **O1–O4**，更新 `SHA256SUMS` 与 `handoff.md` 后交回独立复核。
 3. 本轮未修改被审实现代码、`W035-body-rejection-phase.md` 或 `docs/current-work.md`，仅交付本复核报告并推回原分支。
+
+---
+
+# W035 独立代码复核（Round 5：R4-01/R4-02 与 O1–O4 定向复核）
+
+**结论｜通过（Approved），阻塞项为 0，建议交 PM 核验后在 `main` 集成版执行 Python 3.13（主）+ Python 3.10（兼容底线）双解释器阶段全量验收并合入。**
+
+- **R4-01（Stage 1 锚定绑定防伪造）已验证闭合**：[`_verify_geometry_against_capture`](../../../layauto_v2/derive/body_relations.py)（`_VerifiedGeometryRefs`）与 [`verify_snapshot_body_diagnostics`](../../../layauto_v2/derive/body_relations.py) 在零 Stage 2 构建器调用（保持 R3-03）与零进程缓存（保持 R3-02）前提下，将 `connectivity['binding_id']`、`body['binding']['local_ref']` 与 `annotation['binding_id']`（及 `body['binding']['annotation_binding_ref']`）全部直接密码学锚定至认证 Stage 1 捕获材料，且仅向 `expected_channel_binding_ref`、`expected_terminal_binding_ref` 与 `_evaluate_body_core` 传递权威 `expected_local_ref_val`。Python 3.13.18 实跑新增 R4 契约回归（Probe 1A / 1B / 1C）及独立扩展级联探针（`1B_cascade`：全零 `local_ref` 同步级联重算 `channels`、`annotation['binding_id']`、`targets`、`fragments`、`components`、`body.binding`、`terminals` 与仓库全链）全部被 `SnapshotDiagnosticError` 拦截，正式关闭为 `sealed_no_publication`（`InternalStageFailure`）且拒绝公开导出（`ExportError(RunNotExportable)`）。
+- **R4-02（图连通分量与 `annotation['fragments']` 完整性）已验证闭合**：[`verify_snapshot_body_diagnostics`](../../../layauto_v2/derive/body_relations.py) 已补齐本地导体节点完备性、`same_layer_contact` + `CONTACT`/`VIA0`/`GCONTACT` 边与包围审计完备性、由已核验 `(nodes, edges)` 独立 BFS 诱导连通分量精确比对，以及逐条 `AnnotationFragment` 重建（键摘要、字段、`net_ids`、同目标证据组唯一性、证据包含合理性、无遗漏受支持证据、两两不相交面积守恒与 `net_canonical_cover` 目标区域精确划分）。Python 3.13.18 实跑 Probe 5、`frag-bad-key`、`frag-shrunk-cover` 及 4 组独立扩展反例（`5B_forged_edge_merge` 伪造边合并、`5C_dropped_real_edge` 删边、`5D_drop_frag_evidence` 保留完整覆盖并重算 key 的删证篡改、`5E_split_same_ev_frag` 同证拆分两片并重算 key）全部 7/7 被 `SnapshotDiagnosticError` 拦截并关闭为 `sealed_no_publication`。
+- **O1–O4 全部闭合或确认归属基线**：O1（`handoff.md` 已更新为受支持 `Python >= 3.10` / `3.10 / 3.12 / 3.13`）、O2（代码 `4ee806d` 先提交后再生成 4 份 `-after.json` 并由 `8641ec8` 提交，4 份 JSON 精确记录 `4ee806dc23b6afe8f1cdd9caf510fb76081766ed`，`4ee806d..8326d74` 零代码/测试改动）、O3（Python 3.13.18 + `mypy 2.5.0` 确认 W035 全部 11 个产品文件 0 错误，仅基线 2 行且已在 `main@c6dea1d` 修复）、O4（`git diff --check 814a1fd..8326d74` 零告警）。
+- **受影响测试与组合回归在 Python 3.13.18 全部通过**：新增 R4 契约测试（1/1）、W035/W027 单测与 AST 边界（32/32）、Stage 4 CR1–R3-03 防篡改与零重建契约（1/1）、Stage 5 `body_enclosure` V2-01/CR3/R2-02 + `C15` 叠加错轨（2/2）、W024 复用单次读回与重命名 owner + W026 外部 body Stage 5 契约（4/4）、W032 原 `rejection.py`（2/2 `contract_matches=true`，rc=0）、`check_probe.py`、`check_boundaries.py mixed` 与 wheel 构建（167 项零污染）全部通过；与 `main@c6dea1d` 可零冲突合并。
+
+独立 Reviewer · 2026-12-31 · `LucianoHoult/Layauto` · 分支 `codex/w035-body-rejection-phase`
+
+---
+
+## R5-1. 受审范围与版本身份
+
+- **目标分支与受审提交**：
+  - 分支最新提交：`codex/w035-body-rejection-phase` @ [`8326d740f586a82fbf367063539e10a37e9f042d`](https://github.com/LucianoHoult/Layauto/commit/8326d740f586a82fbf367063539e10a37e9f042d)（合并 Round 4 复核记录 `bd7ece4` 与证据提交 `8641ec8`；工作区初始 `staged`/`unstaged`/`untracked` 均为空）。
+  - 代码与测试修复提交：[`4ee806dc23b6afe8f1cdd9caf510fb76081766ed`](https://github.com/LucianoHoult/Layauto/commit/4ee806dc23b6afe8f1cdd9caf510fb76081766ed)（`git diff --stat 4ee806d..8326d74 -- layauto_v2 tests pyproject.toml` 为空，证实 `8641ec8` 与 `8326d74` 未改写任何产品代码、测试或包配置）。
+- **受审树哈希（`8326d74`）**：
+  - 根树：`7e25e088cdeefdefd3b2282aab090dac20ce1339`
+  - `layauto_v2/`：`d85e3e88e4c9e3378062e3e44e6909afb297df47`
+  - `tests/`：`4243b9ea4a4669eddd7c90a62747985688470772`
+  - `pyproject.toml`：`b0051b76abd86c85f61f0c46094b6bbd0143d8e9`（SHA-256 `f41dc08656e31363fae5e4188a629bf8a892300c3d74e562d20f32173721f061`，未修改）
+- **改动与完整性核对**：
+  - `ddc3ddf..4ee806d` 仅修改 1 个产品文件（[`layauto_v2/derive/body_relations.py`](../../../layauto_v2/derive/body_relations.py) +568/−79）、新增 1 个契约测试文件（[`tests/contracts/test_w035_r4_binding_and_graph_integrity.py`](../../../tests/contracts/test_w035_r4_binding_and_graph_integrity.py) +540）并清理 3 个测试文件 EOF 多余空行。
+  - `sha256sum -c docs/tasks/W035/SHA256SUMS`：**25/25 OK**。
+  - `sha256sum -c docs/tasks/W034/R2.sha256`：除 W035 声明修改的 11 个产品文件与 2 个 W026 测试文件外，其余 376 项既有文件逐字节一致。
+  - `git diff --check 814a1fd..8326d74`：**退出码 `0`（0 告警）**。
+  - `git merge-tree --write-tree main HEAD`：返回干净合并树 `0c83aeb6364b5021cf53bcb3d26304349ccc933d`（退出码 `0`，与 `main@c6dea1d` 零冲突）。
+  - W035 文档相对链接扫描：**339/339 有效（0 断链）**。
+
+---
+
+## R5-2. R4-01、R4-02 与 O1–O4 闭合核验矩阵
+
+| 编号 | 类别 | 复核状态 | 代码审计与 Python 3.13.18 独立实测依据 |
+| --- | --- | --- | --- |
+| **R4-01** | 高（阻塞） | **已闭合** | [`layauto_v2/derive/body_relations.py`](../../../layauto_v2/derive/body_relations.py) 1506–1752 行新增 `_VerifiedGeometryRefs` 与 `_verify_geometry_against_capture`，从认证 `gds_record`/`formats`/`drawn`/`physical` 与已校验 `geometry` 纯密码学推导权威 `layout_ref`、`partition_ref`、`base_occupancy_ref` 与 `effective_ref`；2016–2026、2196–2252、2282–2318、2469–2501 行分别将 `connectivity['binding_id']`、`body['binding']['local_ref']`、`annotation['binding_id']` 与 `body['binding']['annotation_binding_ref']` 精确锚定至 `LocalContactBinding`、`LocalConnectivityDraft` 与 `AnnotationBinding` 摘要，且仅将权威 `expected_local_ref_val` 传入下游通道/端子绑定与主体审计。Python 3.13.18 上 `test_w035_r4_binding_and_graph_integrity.py`（Probe 1A / 1B / 1C）通过，独立级联反例 `1B_cascade`（全零 `local_ref` 同步重算 `channels` + `annotation['binding_id']` + `targets` + `fragments` + `components` + `terminals`）被 `SnapshotDiagnosticError` 拦截并关闭为 `sealed_no_publication`（`InternalStageFailure`）、`ExportError(RunNotExportable)`；同时 `test_w035_stage4_reuse_and_tamper.py` 运行时 monkeypatch 与 AST 守卫均通过，确认继续满足 R3-02（零缓存）与 R3-03（零 Stage 2 构建器调用，`open_constraint_context` 单次实测 `2.77s`）。 |
+| **R4-02** | 中（阻塞） | **已闭合** | [`layauto_v2/derive/body_relations.py`](../../../layauto_v2/derive/body_relations.py) 1970–2186 行校验全部非沟道 `OD`/`LI` 与直接导体 `POLY`/`M1`/`BODY_N`/`BODY_P` 节点完备性（含直接导体矩形精确核对）、全部 `same_layer_contact` 与 `CONTACT`/`VIA0`/`GCONTACT` 连接器边及 `encloses_connector` 包围审计精确相等，并对已核验 `(nodes, edges)` 独立 BFS 求出真实连通分量与 `connectivity['components']` 精确比对；2349–2438 行对每条 `annotation['fragments']` 重建 [`AnnotationFragment`](../../../layauto_v2/domain/net_annotation.py)（核验键摘要、`status`/`validity`/规范排序与字段精确相等、`net_ids`、同目标证据组唯一性、每条引用证据的几何包含、`layer_evs` 无遗漏重叠、`summed_area == net_area(target_cover)` 与 `net_canonical_cover(all_frag_rects) == target_cover`），数学上唯一锁定目标区域的精确 Venn 划分。Python 3.13.18 上 `probe-5`、`frag-bad-key`、`frag-shrunk-cover` 及独立 4 组扩展反例（`5B_forged_edge_merge`、`5C_dropped_real_edge`、`5D_drop_frag_evidence`、`5E_split_same_ev_frag`）全部 7/7 拦截并关闭为 `sealed_no_publication`。 |
+| **O1** | 观察 | **已闭合** | [`docs/tasks/W035/handoff.md`](handoff.md) 114、181、210 行已更新为受支持 `Python >= 3.10` 多解释器（`3.10 / 3.12 / 3.13`），准确区分执行环境（3.12.16）与 PM 集成验收矩阵；PM 集成时按 [`local-setup.md`](../../environment/local-setup.md) 执行 **Python 3.13（主）+ Python 3.10（兼容底线）** 双全量。 |
+| **O2** | 观察 | **已闭合** | [`body-readback-after.json`](body-readback-after.json)、[`boundary-after.json`](boundary-after.json)、[`scope-after.json`](scope-after.json)、[`w032-rejection-after.json`](w032-rejection-after.json) 均在已提交代码 `4ee806dc23b6afe8f1cdd9caf510fb76081766ed` 上重生成并精确记录该 SHA，[`SHA256SUMS`](SHA256SUMS) 25/25 校验通过。 |
+| **O3** | 观察 | **已确认不阻塞** | Python 3.13.18 + `mypy 2.5.0` 实跑确认 W035 全部 11 个产品文件（含新增修改的 `body_relations.py`）仍为 **0 错误**，仅 2 处 W034 基线行（`layauto_v2/importers/reader.py:402`、`layauto_v2/pipeline.py:48`）已在 `main@c6dea1d` 修复，合并后自动清零。 |
+| **O4** | 观察 | **已闭合** | 3 个测试文件 EOF 多余空行已清理，`git diff --check 814a1fd..8326d74` 退出码 `0`、零告警。 |
+
+---
+
+## R5-3. 非阻塞观察（记录交 PM 备案）
+
+| 编号 | 级别 | 位置 | 说明与建议 |
+| --- | --- | --- | --- |
+| **O5** | 观察 | [`layauto_v2/derive/body_relations.py`](../../../layauto_v2/derive/body_relations.py) 1621–1705、2084–2231 行 | 为在不改 `InitializationEvent` / `snapshot.state` 架构且零调用 Stage 2 构建器（保持 R3-03 与 `2.77s` 单次打开耗时）的前提下闭合 R4-01/R4-02，读回校验内联了 `BasePartition`/`BaseOccupancy`/`LocalConnectivityDraft` 的只读摘要重算公式。该方案在当前 M1 冻结版下完全正确且零状态拥有权漂移，但后续若 `GEOMETRY_VERSION`/`LOCAL_VERSION` 或 `local_coverage` 演进，需与 `state/coordinate.py`、`state/occupancy.py`、`state/local_connectivity.py` 同步维护（或择机按 Round 4 路径 A 在不可变 `InitializationEvent` 中持久化根锚点以消除重复公式）。 |
+| **O6** | 观察 | [`layauto_v2/derive/body_relations.py`](../../../layauto_v2/derive/body_relations.py) 1707–1741 行 | 独立边界探针 `6_forged_LI_effective_region` 实测：在同时直接改写内存 `repo._root` 中 `snapshot`/`event`/`head`/`sealed_context`/`attempt` 并按新 `effective_ref` 级联重算全部下游哈希的前提下，将单个 `LI` 有效区域沿不破包围边微缩 1 DBU（`[84,30,90,165] -> [84,30,90,164]`）可通过 `open_constraint_context` 并关闭为 `no_change`（随后公开导出仍被 `ExportError(InvalidExportFact)` 拦阻），原因是 `_verify_geometry_against_capture` 按 §2.4 边界未在 Stage 3 重跑 `LI - CUT` / `OD ∩ POLY` 有效几何减法。正常运行时 `BaselineSnapshot` 在 Stage 2 冻结前已对真实 `EffectiveDraft` 验签并受内容寻址保护，不构成 W035 阻塞，记明威胁边界供 PM 备案。 |
+
+---
+
+## R5-4. 本轮 Python 3.13.18 独立实跑清单与证据复用
+
+### R5-4.1 运行环境
+
+- 主机：`Linux x86_64`（Ubuntu 24.04，4 vCPU）
+- 独立虚拟环境：`$HOME/.virtualenvs/layauto-py313`（`uv venv --python 3.13` + editable 安装 `.[gds,drc,test,dev]`）
+- 关键版本：`Python 3.13.18`、`pytest 9.2.0`、`mypy 2.5.0`、`PyYAML 6.0.5`、`build 1.6.1`、`klayout 0.30.14`、`gdstk 1.0.3`
+
+### R5-4.2 本次实跑清单（全部绑定 `8326d740f586a82fbf367063539e10a37e9f042d` / 代码等价 `4ee806dc23b6afe8f1cdd9caf510fb76081766ed`）
+
+| 检查类别 | 命令 / 方法 | 实测结果 | 退出码 |
+| --- | --- | --- | --- |
+| 身份、差异、链接与合并检查 | `sha256sum -c docs/tasks/W035/SHA256SUMS`、`W034/R2.sha256`、`git diff --stat 4ee806d..8326d74 -- layauto_v2 tests pyproject.toml`、`git diff --check 814a1fd..8326d74`、`git merge-tree --write-tree main HEAD`、W035 相对链接扫描 | `SHA256SUMS` **25/25 OK**；`R2.sha256` 仅预期 13 项不同；`4ee806d..8326d74` 零代码/测试 diff；`diff --check` 0 告警；`merge-tree` 干净树 `0c83aeb6...`；**339/339** 链接有效 | `0` |
+| Python 3.13.18 全量收集与构建 | `python -B -m pytest -p no:cacheprovider --collect-only -q tests` + `uv build --out-dir /tmp/layauto-w035-r5-build --python .../python` | 收集 **2,325 项**（2.85s）；产出 sdist/wheel，wheel 共 **167 项**（0 项 `legacy_mvp/`/`tests/`/`docs/`） | `0` |
+| Python 3.13.18 严格 `mypy` | `python -B -m mypy`（`mypy 2.5.0`） | 检查 142 源文件：W035 全部 11 文件 **0 错误**；仅 2 处基线行（`reader.py:402`、`pipeline.py:48`，已在 `main@c6dea1d` 修复，见 O3） | `1`（仅基线 2 处） |
+| R4-01/R4-02 新增契约回归 | `pytest -p no:cacheprovider -q tests/contracts/test_w035_r4_binding_and_graph_integrity.py` | **1 passed**（98.87s；Probe 1A/1B/1C/5 + `frag-bad-key` + `frag-shrunk-cover` 全部 6 案拦截） | `0` |
+| 独立扩展对抗探针（`probe_r5.py`） | Python 3.13.18 实跑 `open_constraint_context` 计时 + 6 组独立反例：`1B_cascade`、`5B_forged_edge_merge`、`5C_dropped_real_edge`、`5D_drop_frag_evidence`、`5E_split_same_ev_frag`、`6_forged_LI_effective_region` | `open_constraint_context` 单次 `2.77s`；**R4-01/R4-02 全部 5/5 扩展反例均报 `SnapshotDiagnosticError` → `sealed_no_publication`（`InternalStageFailure`）→ `ExportError(RunNotExportable)`**；`6_forged_LI_effective_region` 确认 §2.4 有效减法边界并记入 O6 | `0` |
+| W035 / W027 单测与 AST 边界 | `pytest -p no:cacheprovider -q tests/unit/test_w035_external_body_diagnostics.py tests/unit/test_w027_rule_audit.py tests/contracts/test_w024_boundaries.py tests/contracts/test_w023_boundaries.py` | **32 passed**（37.69s） | `0` |
+| Stage 4 CR1–R3-03 与零重建契约 | `pytest -p no:cacheprovider -q tests/contracts/test_w035_stage4_reuse_and_tamper.py::test_cr1_and_r2_01_snapshot_object_and_binding_tamper_never_closes_no_change` | **1 passed**（141.49s；CR1 + R2-01 + R3-01 + R3-02 + R3-03 monkeypatch/AST 全绿） | `0` |
+| Stage 5 V2-01/CR3/R2-02 与 `C15` 组合 | `pytest -p no:cacheprovider -q tests/contracts/test_w035_stage5_objects_and_guards.py::test_v2_01_stage5_enclosure_objects_cr3_and_r2_02_btap_source tests/contracts/test_w035_stage5_objects_and_guards.py::test_c15_combined_with_wrong_rail_seals_v0_and_retains_both_t04_and_t05_violations` | **2 passed**（131.36s） | `0` |
+| W024 / W026 受影响契约回归 | `pytest -p no:cacheprovider -q` 运行 `test_w024_context.py`（复用单次读回 + 重命名 owner）与 `test_w026_devices.py`/`test_w026_package.py`（错轨/包围 Stage 5） | **4 passed**（285.33s） | `0` |
+| W032 原脚本与 W035 探针 | `git show 00c6ff7f:docs/tasks/W032/rejection.py \| python -B -`（blob `a8a29ab4...`）、`check_probe.py`、`check_boundaries.py mixed` | W032 双案 `contract_matches=true`（`8326d74`，Python 3.13.18，rc=0）；`check_probe.py` 全部通过；`mixed` 报 `RequiredProjectionUnavailable` @ `/coordinate_projection/layers/BTAP_N`（`matches=true`） | `0` |
+
+### R5-4.3 按 [`verification-reuse`](../../collaboration/rules.md#verification-reuse) 的证据分工
+
+- **本次实跑**：上表 R5-4.2 全部项目（在 Python 3.13.18 上实跑 40 项受影响单测与契约测试、6 组独立扩展对抗探针、W032 原 `rejection.py`、`check_probe.py`、`check_boundaries.py mixed`、全量收集、严格 `mypy`、wheel 构建、文件哈希、链接与 `main` 合并检查）。
+- **按身份采信**：在 [`SHA256SUMS`](SHA256SUMS) 25/25 匹配、`4ee806d..8326d74` 零源码/测试变更、`ddc3ddf..4ee806d` 仅修改 `layauto_v2/derive/body_relations.py` Stage 3 读回校验与新增 `test_w035_r4_binding_and_graph_integrity.py` 的前提下，按源码身份采信：（1）执行方在 `4ee806d`（Python 3.12.16）实跑的其余长链路探针与契约分片（`check_body.py` 八案、`check_boundaries.py control/wrong-rail`、`probe_scope.py`、`check_objects.py`、`W032 reproduce.py`、`test_w024_context.py` 其余 17 项、W035 其余早拒/混合/复用分片）；（2）Round 4 在 `ddc3ddf`（Python 3.13.18）已验且本轮未改源码的 R3-01 扩展 `VIA0 -> CONTACT` 与 R3-02 全 6 类 owner 绑定一致性结论。
+- **未覆盖范围**：未在本开发分支上执行 Python 3.13 + Python 3.10 双解释器 2,325 项全量回归（按规范留待 PM 在与 `main` 合并后的最终集成版本上执行）；未覆盖 W036 内部写盘加固；未覆盖真实 PDK / 商用 EDA。
+- **补跑触发条件**：合入 `main` 产生最终集成提交时，由 PM 在该集成提交上执行 Python 3.13（主）+ Python 3.10（兼容底线）双解释器全量测试、`mypy`（应清零 O3 基线 2 处）与干净安装核验；若合入前继续修改 `layauto_v2/` 或 `tests/`，须重跑受影响契约与探针。
+
+---
+
+## R5-5. 交回 PM 下一步
+
+1. W035 第 5 轮独立复核**通过（Approved）**，R4-01、R4-02 与 O1–O4 均已闭合，阻塞项为 0；非阻塞观察 O5/O6 供 PM 备案。
+2. 建议 PM 核验本复核结论与 `handoff.md` 后，将 `codex/w035-body-rejection-phase` 合入 `main`（已确认与 `main@c6dea1d` 零冲突），在最终合并提交上执行 **Python 3.13 + Python 3.10 双解释器全量阶段验收** 并更新 `W035-body-rejection-phase.md`、`docs/current-work.md` 与 W032 退出条件。
+3. 本轮未修改任何产品实现代码、测试文件、`W035-body-rejection-phase.md` 或 `docs/current-work.md`，仅追加写入本复核报告并提交推送至原开发分支。
