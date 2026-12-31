@@ -5,6 +5,7 @@ captured-byte authentication; no expected net name creates a physical edge.
 """
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, fields, is_dataclass, replace
 from fractions import Fraction
 from typing import TYPE_CHECKING, Literal, cast
@@ -20,22 +21,24 @@ from layauto_v2.domain.circuit import SemanticCircuitDraft, semantic_value
 from layauto_v2.domain.codec import FrozenMap, Value, digest, freeze, rational
 from layauto_v2.domain.evidence import EvidenceRecord, SourceRef
 from layauto_v2.domain.geometry import (
-    VERSION as GEOMETRY_VERSION, GeometryRecordId, LayerPolicy, Rect, StreamLayerKey, UnitBinding,
+    VERSION as GEOMETRY_VERSION, GeometryRecordId, GeometryRef, LayerPolicy, Rect, StreamLayerKey, UnitBinding,
     evidence_value, integer, mapping, record_identity, sequence, source_value, text,
 )
-from layauto_v2.domain.identifiers import CellId, NetId, QueryKey, identity_value
+from layauto_v2.domain.identifiers import CellId, NetId, identity_value
 from layauto_v2.domain.local_connectivity import (
-    CONNECTOR_PAIRS as LOCAL_CONNECTOR_PAIRS, CONSUMED_PHYSICAL as LOCAL_CONSUMED_PHYSICAL,
-    SCOPE as LOCAL_SCOPE, VERSION as LOCAL_VERSION, LocalRef,
+    CONDUCTOR_LAYERS as LOCAL_CONDUCTOR_LAYERS, CONNECTOR_PAIRS as LOCAL_CONNECTOR_PAIRS,
+    CONSUMED_PHYSICAL as LOCAL_CONSUMED_PHYSICAL, SCOPE as LOCAL_SCOPE, VERSION as LOCAL_VERSION,
+    ContactComponent, LocalContactBinding, LocalRef,
 )
 from layauto_v2.domain.net_annotation import (
-    AnnotationProblem, AnnotationRef, AnnotationTargetId, NetEvidence, policy_for_operands, sha,
-    validate_annotation_graph,
+    AnnotationBinding, AnnotationFragment, AnnotationProblem, AnnotationRef, AnnotationTargetId, NetEvidence,
+    area as net_area, canonical_cover as net_canonical_cover, difference as net_difference,
+    intersections as net_intersections, policy_for_operands, sha, validate_annotation_graph,
 )
 from layauto_v2.domain.publication import (
     SnapshotDiagnosticError, validate_external_body_issues_structure,
 )
-from layauto_v2.domain.regions import OperatorBinding, RegionRef
+from layauto_v2.domain.regions import VERSION as REGION_VERSION, OperatorBinding, RegionRef
 from layauto_v2.domain.results import EvidenceIssue
 from layauto_v2.domain.source_location import ref_from_location
 from layauto_v2.domain.terminal_relations import (
@@ -43,7 +46,9 @@ from layauto_v2.domain.terminal_relations import (
     TerminalRef, TerminalRelation, TerminalTarget, records as terminal_records_tuple, validate_terminal_graph,
 )
 from layauto_v2.state.annotation import AnnotationDraft, DRAFT_TYPES as ANNOTATION_TYPES
-from layauto_v2.state.local_connectivity import LocalConnectivityDraft
+from layauto_v2.state.local_connectivity import (
+    LocalConnectivityDraft, encloses_connector, same_layer_contact,
+)
 from layauto_v2.tech.schema import SchemaError, validate_payload
 from .channel_identity import (
     CONSUMED_DERIVED as CHANNEL_CONSUMED_DERIVED, CONSUMED_PROFILE as CHANNEL_CONSUMED_PROFILE,
@@ -1498,6 +1503,18 @@ def _verify_channels_binding(
         raise SnapshotDiagnosticError('channel observation seed_refs disagree with authenticated channel seeds')
 
 
+@dataclass(frozen=True)
+class _VerifiedGeometryRefs:
+    units: UnitBinding
+    top: str
+    layout_ref: GeometryRef
+    partition_ref: GeometryRef
+    base_occupancy_ref: GeometryRef
+    effective_ref: RegionRef
+    record_rects: dict[str, Rect]
+    record_layers: dict[str, str]
+
+
 def _verify_geometry_against_capture(
     geometry: FrozenMap,
     *,
@@ -1506,7 +1523,7 @@ def _verify_geometry_against_capture(
     policies: dict[str, LayerPolicy],
     physical: EvidenceRecord,
     drawn: EvidenceRecord,
-) -> UnitBinding:
+) -> _VerifiedGeometryRefs:
     if type(gds_record) is not EvidenceRecord or gds_record.kind != 'gds' or len(gds_record.sources) != 1:
         raise SnapshotDiagnosticError('expected single-source captured GDS record')
     if type(formats) is not EvidenceRecord or formats.kind != 'formats' or len(formats.sources) != 1:
@@ -1526,6 +1543,10 @@ def _verify_geometry_against_capture(
         raise SnapshotDiagnosticError('snapshot geometry units differ from authenticated formats/GDS')
 
     expected_records: dict[str, Value] = {}
+    ordered_record_values: list[FrozenMap] = []
+    ordered_record_info: list[tuple[str, str, Rect]] = []
+    record_rects: dict[str, Rect] = {}
+    record_layers: dict[str, str] = {}
     unit_ref_val = expected_units.ref.to_value()
     for raw_elem in sequence(doc['elements']):
         row = mapping(raw_elem)
@@ -1545,8 +1566,9 @@ def _verify_geometry_against_capture(
         bounds = tuple(expected_units.source_to_canonical(integer(c)) for c in sequence(row['bbox']))
         if len(bounds) != 4:
             raise SnapshotDiagnosticError('captured GDS element bbox requires four coordinates')
+        rec_rect = Rect(*bounds)
         rec_id = record_identity(source, top)
-        expected_records[rec_id.sha256] = FrozenMap({
+        rec_val = FrozenMap({
             'schema': GEOMETRY_VERSION,
             'id': rec_id.sha256,
             'top': top,
@@ -1555,16 +1577,22 @@ def _verify_geometry_against_capture(
             'purpose': text(policy.declaration['purpose']),
             'source': source_value(source),
             'raw_xy': points,
-            'rect': Rect(*bounds).bounds,
+            'rect': rec_rect.bounds,
             'unit_ref': unit_ref_val,
             'policy_ref': policy.ref.to_value(),
             'preservation': row,
         })
+        expected_records[rec_id.sha256] = rec_val
+        ordered_record_values.append(rec_val)
+        ordered_record_info.append((rec_id.sha256, policy.name, rec_rect))
+        record_rects[rec_id.sha256] = rec_rect
+        record_layers[rec_id.sha256] = policy.name
     records_map = mapping(geometry['records'])
     if records_map != FrozenMap(expected_records):
         raise SnapshotDiagnosticError('snapshot geometry records differ from captured GDS and drawn layer policies')
 
-    expected_op_ref_val = OperatorBinding(physical, drawn, expected_units.ref).ref.to_value()
+    op_binding = OperatorBinding(physical, drawn, expected_units.ref)
+    expected_op_ref_val = op_binding.ref.to_value()
     regions_map = mapping(geometry['regions'])
     for reg_key, reg_item in regions_map.items():
         reg_sha = text(reg_key)
@@ -1587,7 +1615,140 @@ def _verify_geometry_against_capture(
         piece_row = mapping(piece_item)
         if digest(piece_row) != piece_sha or text(mapping(piece_row['region_ref'])['sha256']) not in regions_map:
             raise SnapshotDiagnosticError('snapshot geometry piece disagrees with region or digest')
-    return expected_units
+
+    # Purely re-anchor layout_ref, partition_ref, base_occupancy_ref and effective_ref
+    # from authenticated capture inputs and published geometry records (no Stage 2 builders).
+    sorted_policies = tuple(sorted(policies.values(), key=lambda p: p.name))
+    layout_ref = GeometryRef(
+        'layout',
+        digest({
+            'schema': GEOMETRY_VERSION,
+            'gds': evidence_value(gds_record),
+            'drawn': evidence_value(drawn),
+            'formats': evidence_value(formats),
+            'units': expected_units.to_value(),
+            'policies': tuple(p.to_value() for p in sorted_policies),
+            'records': tuple(ordered_record_values),
+        }),
+    )
+    layer_axes: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {}
+    layer_part_vals: list[FrozenMap] = []
+    for policy in sorted_policies:
+        if not policy.projected:
+            continue
+        rects = [rec_rect for _, rec_layer, rec_rect in ordered_record_info if rec_layer == policy.name]
+        xs = tuple(sorted({c for r in rects for c in (r.x0, r.x1)}))
+        ys = tuple(sorted({c for r in rects for c in (r.y0, r.y1)}))
+        layer_axes[policy.name] = (xs, ys)
+        layer_part_vals.append(FrozenMap({
+            'schema': GEOMETRY_VERSION,
+            'layer': policy.name,
+            'xs': xs,
+            'ys': ys,
+        }))
+    partition_ref = GeometryRef(
+        'base_partition',
+        digest({
+            'schema': GEOMETRY_VERSION,
+            'algorithm': 'drawn-layer-edges/1',
+            'boundary': 'half_open_min_included_max_excluded',
+            'layout_ref': layout_ref.to_value(),
+            'layers': tuple(layer_part_vals),
+        }),
+    )
+    part_ref_val = partition_ref.to_value()
+    base_frags: list[tuple[tuple[str, int, int, str], FrozenMap]] = []
+    for rec_sha, rec_layer, rec_rect in ordered_record_info:
+        if not policies[rec_layer].projected:
+            continue
+        xs, ys = layer_axes[rec_layer]
+        x_start, y_start = bisect_right(xs, rec_rect.x0) - 1, bisect_right(ys, rec_rect.y0) - 1
+        x_end, y_end = bisect_left(xs, rec_rect.x1), bisect_left(ys, rec_rect.y1)
+        for ix in range(x_start, x_end):
+            for iy in range(y_start, y_end):
+                frag_rect = rec_rect.intersection(Rect(xs[ix], ys[iy], xs[ix + 1], ys[iy + 1]))
+                if frag_rect is not None:
+                    cell_val = FrozenMap({
+                        'schema': 'layauto-base-cell-id/1',
+                        'partition_ref': part_ref_val,
+                        'layer': rec_layer,
+                        'x': ix,
+                        'y': iy,
+                    })
+                    frag_id = digest({
+                        'schema': 'layauto-base-fragment-id/1',
+                        'record_id': rec_sha,
+                        'cell': cell_val,
+                        'rect': frag_rect.bounds,
+                        'unit_ref': unit_ref_val,
+                    })
+                    base_frags.append((
+                        (rec_layer, ix, iy, rec_sha),
+                        FrozenMap({
+                            'schema': GEOMETRY_VERSION,
+                            'id': frag_id,
+                            'record_id': rec_sha,
+                            'cell': cell_val,
+                            'rect': frag_rect.bounds,
+                            'unit_ref': unit_ref_val,
+                        }),
+                    ))
+    base_frags.sort(key=lambda pair: pair[0])
+    base_occupancy_ref = GeometryRef(
+        'base_occupancy',
+        digest({
+            'schema': GEOMETRY_VERSION,
+            'partition_ref': part_ref_val,
+            'layout_ref': layout_ref.to_value(),
+            'fragments': tuple(v for _, v in base_frags),
+        }),
+    )
+
+    effective_by_record = mapping(geometry['effective_by_record'])
+    expected_eff_owners = {rec_sha for rec_sha, rec_layer, _ in ordered_record_info if rec_layer in ('LI', 'OD')}
+    if set(effective_by_record) != expected_eff_owners:
+        raise SnapshotDiagnosticError('snapshot effective_by_record omits or adds non-effective drawn records')
+    eff_record_vals: list[FrozenMap] = []
+    for owner_sha in sorted(effective_by_record):
+        eff_row = mapping(effective_by_record[owner_sha])
+        owner_layer = record_layers[owner_sha]
+        expected_op = 'cut' if owner_layer == 'LI' else 'terminal'
+        if text(eff_row['operation']) != expected_op:
+            raise SnapshotDiagnosticError('snapshot effective_by_record operation disagrees with drawn record layer')
+        reg_ids = tuple(text(r) for r in sequence(eff_row['region_ids']))
+        if any(r not in regions_map for r in reg_ids):
+            raise SnapshotDiagnosticError('snapshot effective_by_record references unknown region')
+        contribs = tuple(text(c) for c in sequence(eff_row['contributors']))
+        if any(c not in records_map for c in contribs):
+            raise SnapshotDiagnosticError('snapshot effective_by_record contributor references unknown drawn record')
+        eff_record_vals.append(FrozenMap({
+            'schema': REGION_VERSION,
+            'record_id': owner_sha,
+            'operation': expected_op,
+            'contributors': contribs,
+            'unit_ref': unit_ref_val,
+            'operator_ref': expected_op_ref_val,
+            'regions': tuple(mapping(regions_map[r_id]) for r_id in reg_ids),
+        }))
+    effective_ref = RegionRef(
+        'draft',
+        digest({
+            'schema': REGION_VERSION,
+            'base_ref': base_occupancy_ref.to_value(),
+            'operators': op_binding.to_value(),
+            'records': tuple(eff_record_vals),
+        }),
+    )
+    return _VerifiedGeometryRefs(
+        units=expected_units,
+        top=top,
+        layout_ref=layout_ref,
+        partition_ref=partition_ref,
+        base_occupancy_ref=base_occupancy_ref,
+        effective_ref=effective_ref,
+        record_rects=record_rects,
+        record_layers=record_layers,
+    )
 
 
 def verify_candidate_body_diagnostics(candidate: ProposedInitialState) -> tuple[FrozenMap, ...]:
@@ -1775,7 +1936,7 @@ def verify_snapshot_body_diagnostics(
                 )
 
         geometry = mapping(state['geometry'])
-        units = _verify_geometry_against_capture(
+        geom_refs = _verify_geometry_against_capture(
             geometry,
             gds_record=capture_facts.gds_record,
             formats=capture_facts.formats,
@@ -1783,6 +1944,7 @@ def verify_snapshot_body_diagnostics(
             physical=physical,
             drawn=drawn,
         )
+        units = geom_refs.units
         records_map = mapping(geometry['records'])
         ordered_rows = sorted(
             ((text(rec_id), mapping(row)) for rec_id, row in records_map.items()),
@@ -1808,14 +1970,15 @@ def verify_snapshot_body_diagnostics(
         regions_map = mapping(geometry['regions'])
         effective_by_record = mapping(geometry['effective_by_record'])
         terminal_records: dict[str, tuple[str, str, str, tuple[str, ...]]] = {}
+        expected_node_region_shas: set[str] = set()
         for owner_key, eff_item in effective_by_record.items():
             owner_sha = text(owner_key)
             sha(owner_sha)
             if owner_sha not in records_map:
                 raise SnapshotDiagnosticError('snapshot effective record references unknown drawn record')
             eff_row = mapping(eff_item)
+            reg_ids = tuple(text(r) for r in sequence(eff_row['region_ids']))
             if text(eff_row['operation']) == 'terminal':
-                reg_ids = tuple(text(r) for r in sequence(eff_row['region_ids']))
                 if len(reg_ids) != 3 or any(r not in regions_map for r in reg_ids):
                     raise SnapshotDiagnosticError('snapshot terminal effective record lacks three valid regions')
                 chan_reg = mapping(regions_map[reg_ids[0]])
@@ -1824,8 +1987,22 @@ def verify_snapshot_body_diagnostics(
                 for sd_reg_id in reg_ids[1:]:
                     if text(mapping(regions_map[sd_reg_id])['owner_id']) != owner_sha:
                         raise SnapshotDiagnosticError('snapshot source/drain region disagrees with effective owner')
+                    expected_node_region_shas.add(sd_reg_id)
                 contribs = tuple(text(c) for c in sequence(chan_reg['contributors']))
                 terminal_records[owner_sha] = (reg_ids[0], reg_ids[1], reg_ids[2], contribs)
+            else:
+                for eff_reg_id in reg_ids:
+                    if eff_reg_id not in regions_map:
+                        raise SnapshotDiagnosticError('snapshot cut effective record references unknown region')
+                    if text(mapping(regions_map[eff_reg_id])['owner_id']) != owner_sha:
+                        raise SnapshotDiagnosticError('snapshot cut region disagrees with effective owner')
+                    expected_node_region_shas.add(eff_reg_id)
+        for reg_key, reg_item in regions_map.items():
+            reg_row = mapping(reg_item)
+            owner_sha = text(reg_row['owner_id'])
+            owner_layer = geom_refs.record_layers[owner_sha]
+            if owner_layer in ('POLY', 'M1', 'BODY_N', 'BODY_P'):
+                expected_node_region_shas.add(text(reg_key))
 
         connectivity = mapping(state['connectivity'])
         expected_conn_ops = FrozenMap({
@@ -1835,13 +2012,24 @@ def verify_snapshot_body_diagnostics(
         })
         if connectivity['scope'] != LOCAL_SCOPE or mapping(connectivity['operators']) != expected_conn_ops:
             raise SnapshotDiagnosticError('snapshot connectivity scope or operators disagree with local contract')
+
+        # R4-01: Cryptographically re-anchor connectivity['binding_id'] against authenticated owners & effective_ref.
+        expected_conn_binding = LocalContactBinding(
+            physical, drawn, rules, geom_refs.effective_ref, units.ref, geom_refs.top
+        )
         conn_binding_id = text(connectivity['binding_id'])
         sha(conn_binding_id)
-        conn_binding_ref_val = LocalRef('operators', conn_binding_id).to_value()
+        if conn_binding_id != expected_conn_binding.ref.sha256:
+            raise SnapshotDiagnosticError(
+                'snapshot connectivity binding_id differs from authenticated local contact binding'
+            )
+        conn_binding_ref_val = expected_conn_binding.ref.to_value()
 
         nodes_map = mapping(connectivity['nodes'])
         nodes_by_owner_list: dict[str, list[FrozenMap]] = {}
         node_info: dict[str, tuple[str, str, str]] = {}
+        node_rects: dict[str, tuple[Rect, ...]] = {}
+        node_to_val: dict[str, FrozenMap] = {}
         node_by_region: dict[str, str] = {}
         for node_key, node_item in nodes_map.items():
             node_sha = text(node_key)
@@ -1855,76 +2043,202 @@ def verify_snapshot_body_diagnostics(
             if owner_sha not in records_map:
                 raise SnapshotDiagnosticError('snapshot local node region references unknown drawn record')
             node_layer = text(node_row['layer'])
-            if text(mapping(records_map[owner_sha])['layer']) != node_layer:
+            if node_layer not in LOCAL_CONDUCTOR_LAYERS or text(mapping(records_map[owner_sha])['layer']) != node_layer:
                 raise SnapshotDiagnosticError('snapshot local node layer disagrees with drawn record layer')
-            expected_node_sha = digest({
+            if text(region_row['role']) == 'channel':
+                raise SnapshotDiagnosticError('snapshot local node references channel region')
+            node_val = FrozenMap({
                 'schema': LOCAL_VERSION,
                 'layer': node_layer,
                 'region': region_row,
                 'binding_ref': conn_binding_ref_val,
             })
-            if node_sha != expected_node_sha:
+            if node_sha != digest(node_val):
                 raise SnapshotDiagnosticError('snapshot local node digest disagrees with region or connectivity binding')
+            rects = tuple(
+                Rect(*(integer(v) for v in sequence(r)))
+                for r in sequence(region_row['rectangles'])
+            )
             node_by_region[reg_sha] = node_sha
             node_info[node_sha] = (node_layer, reg_sha, owner_sha)
+            node_rects[node_sha] = rects
+            node_to_val[node_sha] = node_val
             nodes_by_owner_list.setdefault(owner_sha, []).append(LocalRef('node', node_sha).to_value())
 
-        for edge_key, edge_item in mapping(connectivity['edges']).items():
-            edge_sha = text(edge_key)
-            sha(edge_sha)
-            edge_row = mapping(edge_item)
-            if mapping(edge_row['binding_ref']) != conn_binding_ref_val or digest(edge_row) != edge_sha:
-                raise SnapshotDiagnosticError('snapshot local edge disagrees with connectivity binding or digest')
-            for ep in sequence(edge_row['endpoints']):
-                if text(mapping(ep)['sha256']) not in node_info:
-                    raise SnapshotDiagnosticError('snapshot local edge references unknown node')
-            conn_id = edge_row['connector_id']
-            if conn_id is not None and text(conn_id) not in records_map:
-                raise SnapshotDiagnosticError('snapshot local edge references unknown connector record')
+        # Verify completeness of local conductor nodes against drawn/effective geometry.
+        if set(node_by_region) != expected_node_region_shas:
+            raise SnapshotDiagnosticError('snapshot local nodes omit or add conductor regions')
+        direct_conductor_owners = {
+            rec_sha for rec_sha, rec_layer in geom_refs.record_layers.items()
+            if rec_layer in ('POLY', 'M1', 'BODY_N', 'BODY_P')
+        }
+        for rec_sha in direct_conductor_owners:
+            owner_nodes = nodes_by_owner_list.get(rec_sha, ())
+            if len(owner_nodes) != 1:
+                raise SnapshotDiagnosticError('snapshot local nodes missing direct conductor record')
+            n_sha = text(owner_nodes[0]['sha256'])
+            if node_rects[n_sha] != (geom_refs.record_rects[rec_sha],):
+                raise SnapshotDiagnosticError('snapshot direct conductor node geometry disagrees with drawn record')
 
-        for audit_item in sequence(connectivity['enclosure']):
-            audit_row = mapping(audit_item)
-            if (mapping(audit_row['binding_ref']) != conn_binding_ref_val
-                    or text(audit_row['connector_id']) not in records_map
-                    or text(mapping(audit_row['node_ref'])['sha256']) not in node_info):
-                raise SnapshotDiagnosticError('snapshot local enclosure audit disagrees with connectivity binding')
+        # R4-02: Verify local edges are physically sound & complete, and verify enclosure audits.
+        edges_map = mapping(connectivity['edges'])
+        neighbors: dict[str, set[str]] = {n_sha: set() for n_sha in node_info}
+        expected_edge_values: dict[str, FrozenMap] = {}
+        sorted_node_shas = sorted(node_info)
+        for idx_a, n_a in enumerate(sorted_node_shas):
+            layer_a = node_info[n_a][0]
+            rects_a = node_rects[n_a]
+            for n_b in sorted_node_shas[idx_a + 1:]:
+                if node_info[n_b][0] == layer_a and same_layer_contact(rects_a, node_rects[n_b]):
+                    e_val = FrozenMap({
+                        'schema': LOCAL_VERSION,
+                        'kind': 'same_layer',
+                        'endpoints': (LocalRef('node', n_a).to_value(), LocalRef('node', n_b).to_value()),
+                        'binding_ref': conn_binding_ref_val,
+                        'connector_id': None,
+                    })
+                    expected_edge_values[digest(e_val)] = e_val
+                    neighbors[n_a].add(n_b)
+                    neighbors[n_b].add(n_a)
 
-        components_map = mapping(connectivity['components'])
-        components_by_node_list: dict[str, list[FrozenMap]] = {}
-        component_of_node: dict[str, str] = {}
-        for comp_key, members in components_map.items():
-            comp_sha = text(comp_key)
-            sha(comp_sha)
-            comp_val = LocalRef('component', comp_sha).to_value()
-            member_seq = sequence(members)
-            if not member_seq:
-                raise SnapshotDiagnosticError('snapshot local component has no member nodes')
-            member_shas: list[str] = []
-            for member_raw in member_seq:
-                m_sha = text(member_raw)
-                if m_sha not in node_info or m_sha in component_of_node:
-                    raise SnapshotDiagnosticError('snapshot local components do not partition local nodes')
-                component_of_node[m_sha] = comp_sha
-                components_by_node_list.setdefault(m_sha, []).append(comp_val)
-                member_shas.append(m_sha)
-            expected_comp_sha = digest({
+        margin_ticks = Fraction(1, units.canonical_tick_nm)
+        expected_audits_list: list[FrozenMap] = []
+        for rec_sha in sorted(geom_refs.record_layers):
+            rec_layer = geom_refs.record_layers[rec_sha]
+            if rec_layer not in LOCAL_CONNECTOR_PAIRS:
+                continue
+            conn_rect = geom_refs.record_rects[rec_sha]
+            conn_ends: list[str] = []
+            for side_layer in cast(tuple[str, ...], LOCAL_CONNECTOR_PAIRS[rec_layer]):
+                cands = tuple(
+                    n_sha for n_sha in sorted_node_shas
+                    if node_info[n_sha][0] == side_layer
+                    and any(piece.intersection(conn_rect) is not None for piece in node_rects[n_sha])
+                )
+                if len(cands) != 1:
+                    raise SnapshotDiagnosticError(
+                        f'snapshot local connector {rec_layer} lacks unique {side_layer} endpoint'
+                    )
+                ep_sha = cands[0]
+                conn_ends.append(ep_sha)
+                enc_status: Literal['pass', 'violation'] = (
+                    'pass' if encloses_connector(node_rects[ep_sha], conn_rect, margin_ticks) else 'violation'
+                )
+                expected_audits_list.append(FrozenMap({
+                    'schema': LOCAL_VERSION,
+                    'connector_id': rec_sha,
+                    'node_ref': LocalRef('node', ep_sha).to_value(),
+                    'layer': side_layer,
+                    'margin_ticks': margin_ticks,
+                    'status': enc_status,
+                    'binding_ref': conn_binding_ref_val,
+                }))
+            ep0, ep1 = sorted(conn_ends)
+            c_edge_val = FrozenMap({
                 'schema': LOCAL_VERSION,
-                'members': tuple(LocalRef('node', m).to_value() for m in member_shas),
+                'kind': 'connector',
+                'endpoints': (LocalRef('node', ep0).to_value(), LocalRef('node', ep1).to_value()),
+                'binding_ref': conn_binding_ref_val,
+                'connector_id': rec_sha,
+            })
+            expected_edge_values[digest(c_edge_val)] = c_edge_val
+            neighbors[ep0].add(ep1)
+            neighbors[ep1].add(ep0)
+
+        if edges_map != FrozenMap(expected_edge_values):
+            raise SnapshotDiagnosticError('snapshot local edges disagree with physical geometry or connectivity binding')
+
+        expected_enclosure_rows = tuple(sorted(expected_audits_list, key=digest))
+        actual_enclosure_rows = tuple(mapping(a) for a in sequence(connectivity['enclosure']))
+        if actual_enclosure_rows != expected_enclosure_rows:
+            raise SnapshotDiagnosticError('snapshot local enclosure audits disagree with physical geometry or binding')
+
+        # R4-02: Compute exact connected components induced by verified (nodes, edges) and compare.
+        remaining_nodes = set(neighbors)
+        expected_components_map: dict[str, tuple[str, ...]] = {}
+        comp_to_val: dict[str, FrozenMap] = {}
+        while remaining_nodes:
+            seed_node = min(remaining_nodes)
+            pending = [seed_node]
+            members_set = {seed_node}
+            remaining_nodes.remove(seed_node)
+            while pending:
+                cur_node = pending.pop()
+                for nbr in neighbors[cur_node]:
+                    if nbr in remaining_nodes:
+                        remaining_nodes.remove(nbr)
+                        members_set.add(nbr)
+                        pending.append(nbr)
+            sorted_members = tuple(sorted(members_set))
+            c_val = FrozenMap({
+                'schema': LOCAL_VERSION,
+                'members': tuple(LocalRef('node', m).to_value() for m in sorted_members),
                 'binding_ref': conn_binding_ref_val,
             })
-            if comp_sha != expected_comp_sha:
-                raise SnapshotDiagnosticError('snapshot local component digest disagrees with members or binding')
-        if set(component_of_node) != set(node_info):
-            raise SnapshotDiagnosticError('snapshot local components omit local nodes')
+            c_sha = digest(c_val)
+            expected_components_map[c_sha] = sorted_members
+            comp_to_val[c_sha] = c_val
+
+        components_map = mapping(connectivity['components'])
+        if components_map != FrozenMap(expected_components_map):
+            raise SnapshotDiagnosticError(
+                'snapshot local components disagree with connected components induced by local nodes and edges'
+            )
+
+        components_by_node_list: dict[str, list[FrozenMap]] = {}
+        component_of_node: dict[str, str] = {}
+        for comp_sha, sorted_members in expected_components_map.items():
+            comp_val = LocalRef('component', comp_sha).to_value()
+            for m_sha in sorted_members:
+                component_of_node[m_sha] = comp_sha
+                components_by_node_list.setdefault(m_sha, []).append(comp_val)
+
+        # R4-01: Cryptographically re-anchor body['binding']['local_ref'] against LocalConnectivityDraft.ref.
+        required_ops = sequence(physical.payload['required_operator_refs'])
+        local_coverage = FrozenMap({
+            'scope': LOCAL_SCOPE,
+            'executed_contact_operators': tuple(LOCAL_CONSUMED_PHYSICAL),
+            'executed_rules': ('T05.contact_enclosure:local CONTACT,VIA0,GCONTACT sides only',),
+            'unconsumed_operator_refs': tuple(ref for ref in required_ops if ref not in LOCAL_CONSUMED_PHYSICAL),
+            'deferred': (
+                'external_body_and_BTAP', 'complete_T05_and_mandatory_rule_set',
+                'manufacturing_coordinates_and_region_occupancy', 'FIN_device_extraction',
+                'semantic_net_join_and_annotation', 'lifecycle', 'baseline_publication',
+                'no_change_terminal_and_Stage6',
+            ),
+            'node_count': len(nodes_map),
+            'edge_count': len(edges_map),
+            'connector_record_count': sum(1 for e in expected_edge_values.values() if e['kind'] == 'connector'),
+            'enclosure_side_count': len(expected_enclosure_rows),
+        })
+        local_enc_status: Literal['pass', 'violation'] = (
+            'violation' if any(a['status'] == 'violation' for a in expected_enclosure_rows) else 'pass'
+        )
+        expected_local_draft_ref = LocalRef(
+            'draft',
+            digest({
+                'schema': LOCAL_VERSION,
+                'effective_ref': geom_refs.effective_ref.to_value(),
+                'binding': expected_conn_binding.to_value(),
+                'nodes': tuple(node_to_val[n_sha] for n_sha in sorted_node_shas),
+                'edges': tuple(expected_edge_values[e_sha] for e_sha in sorted(expected_edge_values)),
+                'audits': expected_enclosure_rows,
+                'components': tuple(comp_to_val[c_sha] for c_sha in sorted(comp_to_val)),
+                'local_enclosure_status': local_enc_status,
+                'coverage': local_coverage,
+            }),
+        )
+        expected_local_ref_val = expected_local_draft_ref.to_value()
 
         body_map = mapping(state['body'])
         body_binding = mapping(body_map['binding'])
-        local_ref_val = mapping(body_binding['local_ref'])
-        if LocalRef('draft', text(local_ref_val['sha256'])).to_value() != local_ref_val:
-            raise SnapshotDiagnosticError('snapshot body local_ref is not a valid local draft reference')
+        if mapping(body_binding['local_ref']) != expected_local_ref_val:
+            raise SnapshotDiagnosticError(
+                'snapshot body local_ref differs from authenticated local connectivity draft ref'
+            )
 
         expected_chan_binding = expected_channel_binding_ref(
-            local_ref_value=local_ref_val,
+            local_ref_value=expected_local_ref_val,
             source_circuit=capture_facts.source_circuit,
             channel_seeds=capture_facts.channel_seeds,
             derived=derived,
@@ -1965,17 +2279,47 @@ def verify_snapshot_body_diagnostics(
         evidence_items = tuple(sorted(capture_facts.raw_net_evidence, key=lambda item: item.ref.sha256))
         evidence_by_sha = {ev.ref.sha256: ev for ev in evidence_items}
 
-        ann_binding_id = text(annotation_map['binding_id'])
-        sha(ann_binding_id)
-        ann_binding_ref = AnnotationRef('binding', ann_binding_id)
+        # R4-01: Cryptographically re-anchor annotation['binding_id'] against authenticated AnnotationBinding.ref.
+        expected_topology = tuple(
+            ContactComponent(
+                tuple(LocalRef('node', m) for m in expected_components_map[c_sha]),
+                expected_conn_binding.ref,
+            )
+            for c_sha in sorted(expected_components_map)
+        )
+        expected_ann_binding = AnnotationBinding(
+            expected_local_draft_ref,
+            geom_refs.effective_ref,
+            geom_refs.layout_ref,
+            units.ref,
+            geom_refs.partition_ref,
+            units.canonical_tick_nm,
+            geom_refs.top,
+            capture_facts.source_circuit.selected_cell,
+            digest(semantic_value(capture_facts.source_circuit)),
+            capture_facts.source_circuit.preservation.sources[0],
+            derived,
+            drawn,
+            expected_topology,
+            tuple(sorted((GeometryRecordId(rec_sha) for rec_sha in records_map), key=lambda item: item.sha256)),
+            tuple(ev.ref for ev in evidence_items),
+            capture_facts.capture_binding,
+        )
+        ann_binding_ref = expected_ann_binding.ref
         ann_binding_ref_val = ann_binding_ref.to_value()
+        if text(annotation_map['binding_id']) != ann_binding_ref.sha256:
+            raise SnapshotDiagnosticError(
+                'snapshot annotation binding_id differs from authenticated annotation binding'
+            )
         if mapping(body_binding['annotation_binding_ref']) != ann_binding_ref_val:
             raise SnapshotDiagnosticError(
-                'snapshot body annotation_binding_ref differs from snapshot annotation binding'
+                'snapshot body annotation_binding_ref differs from authenticated annotation binding'
             )
 
         targets_by_node: dict[str, AnnotationRef] = {}
-        targets_by_comp: dict[str, list[str]] = {text(c_key): [] for c_key in components_map}
+        targets_by_comp: dict[str, list[str]] = {c_sha: [] for c_sha in expected_components_map}
+        target_layer_by_sha: dict[str, str] = {}
+        target_rects_nm_by_sha: dict[str, tuple[RationalRect, ...]] = {}
         for t_key, t_item in mapping(annotation_map['targets']).items():
             t_sha = text(t_key)
             sha(t_sha)
@@ -1994,13 +2338,36 @@ def verify_snapshot_body_diagnostics(
                 raise SnapshotDiagnosticError('snapshot annotation target identity or source disagrees with drawn owner')
             targets_by_node[n_sha] = rebuilt_tid.ref
             targets_by_comp[c_sha].append(t_sha)
+            target_layer_by_sha[t_sha] = n_layer
+            target_rects_nm_by_sha[t_sha] = net_canonical_cover(tuple(
+                RationalRect(*(units.canonical_to_nm(c) for c in rect.bounds))
+                for rect in node_rects[n_sha]
+            ))
         if set(targets_by_node) != set(node_info):
             raise SnapshotDiagnosticError('snapshot annotation targets do not cover every local node')
 
+        # R4-02: Verify every annotation fragment's key digest, exact fields, evidence soundness/completeness,
+        # pairwise disjointness and exact geometric coverage of its target region.
+        supported_ev_by_layer: dict[str, tuple[NetEvidence, ...]] = {}
+        supported_ev_lists: dict[str, list[NetEvidence]] = {}
+        for ev in evidence_items:
+            ev_policy = policy_for_operands(derived, drawn, ev)
+            if ev_policy['supported'] is True:
+                supported_ev_lists.setdefault(text(ev_policy['target_layer']), []).append(ev)
+        for layer_k, ev_list in supported_ev_lists.items():
+            supported_ev_by_layer[layer_k] = tuple(ev_list)
+
         ev_by_target: dict[str, set[str]] = {t.sha256: set() for t in targets_by_node.values()}
         nets_by_target: dict[str, set[NetId]] = {t.sha256: set() for t in targets_by_node.values()}
+        frag_rect_groups_by_target: dict[str, list[tuple[RationalRect, ...]]] = {
+            t.sha256: [] for t in targets_by_node.values()
+        }
+        seen_frag_ev_sets_by_target: dict[str, set[tuple[str, ...]]] = {
+            t.sha256: set() for t in targets_by_node.values()
+        }
         for f_key, f_item in mapping(annotation_map['fragments']).items():
-            sha(text(f_key))
+            f_sha = text(f_key)
+            sha(f_sha)
             f_row = mapping(f_item)
             f_t_sha = text(mapping(f_row['target_ref'])['sha256'])
             if f_t_sha not in ev_by_target:
@@ -2008,28 +2375,81 @@ def verify_snapshot_body_diagnostics(
             f_ev_shas = tuple(text(mapping(r)['sha256']) for r in sequence(f_row['evidence_refs']))
             if any(e_s not in evidence_by_sha for e_s in f_ev_shas):
                 raise SnapshotDiagnosticError('snapshot annotation fragment references unknown net evidence')
+            def _frag_frac(raw: Value) -> Fraction:
+                if type(raw) is not Fraction:
+                    raise SnapshotDiagnosticError('snapshot annotation fragment coordinate requires exact Fraction')
+                return raw
+
+            f_rects = tuple(
+                RationalRect(
+                    _frag_frac(mapping(r)['x0']),
+                    _frag_frac(mapping(r)['y0']),
+                    _frag_frac(mapping(r)['x1']),
+                    _frag_frac(mapping(r)['y1']),
+                )
+                for r in sequence(f_row['rectangles'])
+            )
             f_nets = tuple(_reconstruct_net_id(mapping(n)) for n in sequence(f_row['net_ids']))
+            rebuilt_frag = AnnotationFragment(
+                AnnotationRef('target', f_t_sha),
+                f_rects,
+                tuple(AnnotationRef('evidence', e_s) for e_s in f_ev_shas),
+                f_nets,
+                text(f_row['status']),
+                text(f_row['validity']),
+                text(f_row['schema_version']),
+            )
+            if f_sha != rebuilt_frag.ref.sha256 or f_row != _dto_fields(rebuilt_frag):
+                raise SnapshotDiagnosticError('snapshot annotation fragment key digest or fields disagree with value')
             exp_f_nets = tuple(sorted({evidence_by_sha[e_s].net_id for e_s in f_ev_shas}, key=lambda item: item.id))
             if f_nets != exp_f_nets:
                 raise SnapshotDiagnosticError('snapshot annotation fragment net_ids disagree with fragment evidence')
+            if f_ev_shas in seen_frag_ev_sets_by_target[f_t_sha]:
+                raise SnapshotDiagnosticError('snapshot annotation target repeats identical evidence fragment group')
+            seen_frag_ev_sets_by_target[f_t_sha].add(f_ev_shas)
+            layer_evs = supported_ev_by_layer.get(target_layer_by_sha[f_t_sha], ())
+            layer_ev_by_sha = {ev.ref.sha256: ev for ev in layer_evs}
+            f_ev_sha_set = set(f_ev_shas)
+            for e_s in f_ev_shas:
+                if e_s not in layer_ev_by_sha or net_difference(f_rects, (layer_ev_by_sha[e_s].rectangle,)):
+                    raise SnapshotDiagnosticError(
+                        'snapshot annotation fragment extends beyond its cited net evidence geometry'
+                    )
+            for ev in layer_evs:
+                if ev.ref.sha256 not in f_ev_sha_set and net_intersections(f_rects, (ev.rectangle,)):
+                    raise SnapshotDiagnosticError(
+                        'snapshot annotation fragment omits overlapping supported net evidence'
+                    )
+            frag_rect_groups_by_target[f_t_sha].append(f_rects)
             if f_ev_shas:
                 ev_by_target[f_t_sha].update(f_ev_shas)
                 nets_by_target[f_t_sha].update(f_nets)
 
+        for t_sha, target_cover in target_rects_nm_by_sha.items():
+            groups = frag_rect_groups_by_target[t_sha]
+            if not groups:
+                raise SnapshotDiagnosticError('snapshot annotation target has no geometric fragments')
+            summed_area = sum((net_area(grp) for grp in groups), Fraction())
+            all_frag_rects = tuple(rect for grp in groups for rect in grp)
+            if summed_area != net_area(target_cover) or net_canonical_cover(all_frag_rects) != target_cover:
+                raise SnapshotDiagnosticError(
+                    'snapshot annotation fragments do not exactly partition target geometry'
+                )
+
         comp_summaries: list[_ComponentNetOperand] = []
         comp_summary_by_sha: dict[str, tuple[tuple[NetId, ...], tuple[AnnotationRef, ...]]] = {}
         comp_rows = sequence(annotation_map['components'])
-        if len(comp_rows) != len(components_map):
+        if len(comp_rows) != len(expected_components_map):
             raise SnapshotDiagnosticError('snapshot annotation component count disagrees with local components')
         for comp_item in comp_rows:
             comp_row = mapping(comp_item)
             comp_ref_map = mapping(comp_row['component_ref'])
             c_sha = text(comp_ref_map['sha256'])
-            if c_sha in comp_summary_by_sha or c_sha not in components_map:
+            if c_sha in comp_summary_by_sha or c_sha not in expected_components_map:
                 raise SnapshotDiagnosticError('snapshot annotation component summary references unknown component')
             comp_ref_val = LocalRef('component', c_sha).to_value()
             actual_members = tuple(text(mapping(m)['sha256']) for m in sequence(comp_row['members']))
-            expected_members = tuple(text(m) for m in sequence(components_map[c_sha]))
+            expected_members = expected_components_map[c_sha]
             actual_targets = tuple(text(mapping(t)['sha256']) for t in sequence(comp_row['target_refs']))
             expected_targets = tuple(sorted(targets_by_comp[c_sha]))
             obs_nets = tuple(_reconstruct_net_id(mapping(n)) for n in sequence(comp_row['observed_net_ids']))
@@ -2047,7 +2467,7 @@ def verify_snapshot_body_diagnostics(
             comp_summary_by_sha[c_sha] = (obs_nets, ev_ref_objs)
 
         terminal_binding = expected_terminal_binding_ref(
-            local_ref_value=local_ref_val,
+            local_ref_value=expected_local_ref_val,
             source_circuit=capture_facts.source_circuit,
             channel_seeds=capture_facts.channel_seeds,
             raw_net_evidence=capture_facts.raw_net_evidence,
@@ -2057,7 +2477,7 @@ def verify_snapshot_body_diagnostics(
         )
 
         audit = _evaluate_body_core(
-            layout_top=text(geometry['top']),
+            layout_top=geom_refs.top,
             gds_source=body_evidence.sources[1],
             nominal_tick_m=units.nominal_tick_m,
             unit_ref_value=units.ref.to_value(),
@@ -2075,7 +2495,7 @@ def verify_snapshot_body_diagnostics(
             rules=rules,
             body=body_evidence,
             allowed=allowed_sources,
-            local_ref_value=local_ref_val,
+            local_ref_value=expected_local_ref_val,
             channel_binding_ref_value=expected_chan_binding_val,
             annotation_binding_ref_value=ann_binding_ref_val,
         )

@@ -1060,5 +1060,3 @@ def test_r3_01_freeze_rule_audit_rejects_shared_tampered_layer_source_against_dr
     codes = [i.code for i in tampered_viol_audit.issues]
     assert 'InconsistentRuleResult' in codes
     assert 'InconsistentExternalBodyAudit' in codes
-
-

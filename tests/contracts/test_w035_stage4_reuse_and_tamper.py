@@ -840,5 +840,3 @@ def test_cr1_and_r2_01_snapshot_object_and_binding_tamper_never_closes_no_change
             if isinstance(child, ast.Import):
                 for alias in child.names:
                     assert not alias.name.startswith(forbidden_modules), (fn_name, alias.name)
-
-

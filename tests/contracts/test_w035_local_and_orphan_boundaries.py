@@ -158,4 +158,3 @@ def test_absent_m1_observation_with_external_enclosure_keeps_missing_extraction_
         repo, FinalizePipelineRequest.from_closed(repo.load_attempt('cr2-absent-enclosure'), idempotency_key='finish')
     )
     assert terminal.deployment_disposition == 'reject' and terminal.manifest_ref is None
-
